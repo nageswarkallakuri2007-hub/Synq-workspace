@@ -1,0 +1,4 @@
+rust_root: "../core_engine"
+dart_root: "."
+rust_input: "crate::api"
+dart_output: "lib/src/rust"
