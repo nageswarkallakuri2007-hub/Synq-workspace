@@ -549,7 +549,7 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
   
   bool _isJoining = false;
   
-  int _sessionSecondsRemaining = 600; 
+  int _sessionSecondsRemaining = 3600; 
   Timer? _sessionTimer;
   Timer? _eventTimer;
   Timer? _heartbeatTimer;
