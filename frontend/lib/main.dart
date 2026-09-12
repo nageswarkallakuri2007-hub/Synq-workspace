@@ -1181,7 +1181,7 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
         _sessionName = _sessionNameCtrl.text.trim(); 
         _hostName = _myDeviceName; 
         _currentScreen = AppScreen.chat; 
-        _sessionSecondsRemaining = 600;
+        _sessionSecondsRemaining = 3600;
       });
       _startTimers(); 
       _showInitialDialogs();
@@ -1249,7 +1249,7 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
                   _sessionName = parts[3]; 
                   _hostName = parts[4];
                   int assignedColorIndex = int.tryParse(parts[5]) ?? 1;
-                  int syncedTime = int.tryParse(parts[6]) ?? 600;
+                  int syncedTime = int.tryParse(parts[6]) ?? 3600;
                   
                   setState(() { 
                     _peers[parts[1]] = Peer(ip: parts[1], name: _hostName, color: userColors[0], lastHeartbeat: DateTime.now()); 
