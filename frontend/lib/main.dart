@@ -18,6 +18,8 @@ import 'package:flutter_background_service/flutter_background_service.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+import 'package:open_filex/open_filex.dart';
 
 String? rustBootError;
 final GlobalKey<ScaffoldMessengerState> scaffoldMessengerKey = GlobalKey<ScaffoldMessengerState>();
@@ -194,6 +196,7 @@ class Peer {
 }
 
 class SynqMsg {
+  final String id; // Unique ID for deletion sync
   final String text;
   final MsgType type;
   final String senderName;
@@ -202,7 +205,7 @@ class SynqMsg {
   final bool isSystem;
   final bool isPrivate; // True if sent to specific recipients only
   final DateTime timestamp;
-  SynqMsg({required this.text, required this.type, required this.senderName, required this.color, required this.isMe, this.isSystem = false, this.isPrivate = false})
+  SynqMsg({required this.id, required this.text, required this.type, required this.senderName, required this.color, required this.isMe, this.isSystem = false, this.isPrivate = false})
       : timestamp = DateTime.now();
 }
 
@@ -566,6 +569,9 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
 
   bool _isScrolledUp = false;
 
+  // Android clipboard auto-save setting
+  bool _autoSaveClipboard = true;
+
   MsgType _selectedInputType = MsgType.text;
   MsgType? _currentFilter;
 
@@ -634,9 +640,10 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
     final prefs = await SharedPreferences.getInstance();
     _myDeviceName = prefs.getString('custom_device_name') ?? (Platform.isAndroid ? "Mobile Node" : "Desktop Node");
     _isDarkMode = prefs.getBool('is_dark_mode') ?? true;
+    _autoSaveClipboard = prefs.getBool('auto_save_clipboard') ?? true;
     _nameCtrl.text = _myDeviceName;
     await _bootRustEngine();
-    
+
     Future.delayed(const Duration(seconds: 4), _startAutoDiscovery);
   }
 
@@ -778,21 +785,23 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
     );
   }
 
-  void _showContextMenu(Offset position, String textToCopy) {
+  void _showContextMenu(Offset position, SynqMsg msg) {
     _closeAllDialogs();
     showDialog(
       context: context,
-      barrierColor: Colors.transparent, 
+      barrierColor: Colors.transparent,
       builder: (ctx) {
         double screenWidth = MediaQuery.of(ctx).size.width;
         double screenHeight = MediaQuery.of(ctx).size.height;
         double left = position.dx;
         double top = position.dy;
-        
+
         if (left > screenWidth - 120) { left = screenWidth - 120; }
         if (top > screenHeight - 60) { top = screenHeight - 60; }
         if (left < 10) { left = 10; }
         if (top < 10) { top = 10; }
+
+        final canDelete = msg.isMe && !msg.isSystem;
 
         return Stack(
           children: [
@@ -801,27 +810,62 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
               top: top,
               child: Material(
                 color: Colors.transparent,
-                child: BouncyCard(
-                  onTap: () async {
-                    Navigator.pop(ctx);
-                    await Clipboard.setData(ClipboardData(text: textToCopy));
-                    HapticFeedback.lightImpact();
-                    _showMinimalAlert("✅ Copied to clipboard");
-                  },
-                  child: liquidGlassMorphism(
-                    radius: 20, 
-                    opacity: 0.25, 
-                    glowColor: _myColor,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.copy_rounded, color: _text1, size: 18),
-                          const SizedBox(width: 8),
-                          Text("Copy", style: TextStyle(color: _text1, fontWeight: FontWeight.w800, fontSize: 14)),
-                        ],
-                      ),
+                child: liquidGlassMorphism(
+                  radius: 20,
+                  opacity: 0.25,
+                  glowColor: _myColor,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        BouncyCard(
+                          onTap: () async {
+                            Navigator.pop(ctx);
+                            await Clipboard.setData(ClipboardData(text: msg.text));
+                            HapticFeedback.lightImpact();
+                            _showMinimalAlert("✅ Copied to clipboard");
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.copy_rounded, color: _text1, size: 18),
+                                const SizedBox(width: 8),
+                                Text("Copy", style: TextStyle(color: _text1, fontWeight: FontWeight.w800, fontSize: 14)),
+                              ],
+                            ),
+                          ),
+                        ),
+                        if (canDelete)
+                          BouncyCard(
+                            onTap: () async {
+                              Navigator.pop(ctx);
+                              // Send delete command to recipients
+                              final payload = await encryptText(plaintext: "MSG_DEL|$_myIp|${msg.id}");
+                              for (String ip in _peers.keys) {
+                                await sendPing(ip: ip, port: 4444, payload: payload);
+                              }
+                              // Remove locally
+                              setState(() {
+                                _messages.removeWhere((m) => m.id == msg.id);
+                              });
+                              _showMinimalAlert("🗑️ Message deleted for everyone");
+                            },
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.delete_rounded, color: Colors.red[400], size: 18),
+                                  const SizedBox(width: 8),
+                                  Text("Delete for Everyone", style: TextStyle(color: Colors.red[400], fontWeight: FontWeight.w800, fontSize: 14)),
+                                ],
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                 ),
@@ -1181,18 +1225,79 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
   void _submitHostAction() {
     if (_sessionNameCtrl.text.trim().isNotEmpty) {
       FocusScope.of(context).unfocus();
-      setState(() { 
-        _sessionName = _sessionNameCtrl.text.trim(); 
-        _hostName = _myDeviceName; 
-        _currentScreen = AppScreen.chat; 
+      setState(() {
+        _sessionName = _sessionNameCtrl.text.trim();
+        _hostName = _myDeviceName;
+        _currentScreen = AppScreen.chat;
         _sessionSecondsRemaining = 3600;
       });
-      _startTimers(); 
+      _startTimers();
       _showInitialDialogs();
       Future.delayed(const Duration(milliseconds: 500), _checkClipboardForDraft);
+      Future.delayed(const Duration(milliseconds: 800), _showQrDialog);
     } else {
       _showMinimalAlert("⚠️ Please enter a session name");
     }
+  }
+
+  void _showQrDialog() {
+    if (!_isHost || _myIp.isEmpty) return;
+
+    // QR payload: synq://join?ip=X.X.X.X&port=4444&otp=123456&name=SessionName
+    final qrData = 'synq://join?ip=$_myIp&port=4444&otp=$_sessionOtp&name=${Uri.encodeComponent(_sessionName)}';
+
+    showDialog(
+      context: context,
+      barrierDismissible: true,
+      builder: (ctx) => Center(
+        child: Material(
+          color: Colors.transparent,
+          child: liquidGlassMorphism(
+            radius: 36, opacity: 0.1, glowColor: userColors[0],
+            child: Container(
+              width: 360, padding: const EdgeInsets.all(32),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.qr_code_rounded, color: userColors[0], size: 56),
+                  const SizedBox(height: 24),
+                  Text("Scan to Join", textAlign: TextAlign.center, style: TextStyle(color: _text1, fontSize: 20, fontWeight: FontWeight.w900)),
+                  const SizedBox(height: 8),
+                  Text("Share this QR code with nearby devices", textAlign: TextAlign.center, style: TextStyle(color: _text2, fontSize: 14)),
+                  const SizedBox(height: 24),
+                  Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: QrImageView(
+                      data: qrData,
+                      version: QrVersions.auto,
+                      size: 220.0,
+                      backgroundColor: Colors.white,
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+                  Text("OTP: $_sessionOtp", style: TextStyle(color: userColors[0], fontSize: 24, fontWeight: FontWeight.w900, letterSpacing: 4)),
+                  const SizedBox(height: 8),
+                  Text("IP: $_myIp : 4444", style: TextStyle(color: _text2, fontSize: 12, fontFamily: 'monospace')),
+                  const SizedBox(height: 24),
+                  BouncyCard(
+                    onTap: () => Navigator.pop(ctx),
+                    child: Container(
+                      width: double.infinity, padding: const EdgeInsets.symmetric(vertical: 16),
+                      decoration: BoxDecoration(color: userColors[0], borderRadius: BorderRadius.circular(16)),
+                      child: const Text("Got it", textAlign: TextAlign.center, style: TextStyle(color: Colors.black, fontSize: 16, fontWeight: FontWeight.w900)),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _bootRustEngine() async {
@@ -1295,12 +1400,13 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
                 _showMinimalAlert("⏳ Host extended the session by 10 minutes.");
               }
             } else if (parts[0] == "MSG") {
-              // Format: MSG|TYPE|SENDER_IP|RECIPIENT_IPS|CONTENT
-              if (parts.length >= 5) {
+              // Format: MSG|TYPE|SENDER_IP|RECIPIENT_IPS|MSG_ID|CONTENT
+              if (parts.length >= 6) {
                 MsgType t = parts[1] == "CODE" ? MsgType.code : MsgType.text;
                 String senderIp = parts[2];
                 String recipientList = parts[3];
-                String contentStr = parts.sublist(4).join("|");
+                String msgId = parts[4];
+                String contentStr = parts.sublist(5).join("|");
                 Peer? p = _peers[senderIp];
 
                 if (p != null) {
@@ -1311,6 +1417,7 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
                   if (isForMe) {
                     setState(() {
                       _messages.add(SynqMsg(
+                        id: msgId,
                         text: contentStr,
                         type: t,
                         senderName: p.name,
@@ -1320,8 +1427,23 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
                       ));
                     });
                     _scrollToBottom();
+
+                    // Auto-save to clipboard on Android if enabled
+                    if (Platform.isAndroid && _autoSaveClipboard && (t == MsgType.text || t == MsgType.code)) {
+                      await Clipboard.setData(ClipboardData(text: contentStr));
+                    }
                   }
                 }
+              }
+            } else if (parts[0] == "MSG_DEL") {
+              // Format: MSG_DEL|SENDER_IP|MSG_ID
+              if (parts.length >= 3) {
+                String senderIp = parts[1];
+                String msgId = parts[2];
+                setState(() {
+                  _messages.removeWhere((m) => m.id == msgId && !m.isMe);
+                });
+                _scrollToBottom();
               }
             }
           }
@@ -1356,10 +1478,17 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
               debugPrint("File Saving Error: ${e.toString()}"); 
             } finally {
               if (mounted) {
-                setState(() { 
-                  _messages.add(SynqMsg(text: fileName, type: MsgType.file, senderName: senderN, color: senderC, isMe: false));
-                  _isTransferring = false; 
-                  _transferProgress = 0.0; 
+                setState(() {
+                  _messages.add(SynqMsg(
+                    id: '${DateTime.now().millisecondsSinceEpoch}_${Random().nextInt(10000)}',
+                    text: fileName,
+                    type: MsgType.file,
+                    senderName: senderN,
+                    color: senderC,
+                    isMe: false,
+                  ));
+                  _isTransferring = false;
+                  _transferProgress = 0.0;
                 });
                 _scrollToBottom();
               }
@@ -1371,7 +1500,7 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
   }
 
   void _addSystemMessage(String text) {
-    setState(() { _messages.add(SynqMsg(text: text, type: MsgType.system, senderName: "System", color: _text2, isMe: false, isSystem: true)); });
+    setState(() { _messages.add(SynqMsg(id: '${DateTime.now().millisecondsSinceEpoch}_${Random().nextInt(10000)}', text: text, type: MsgType.system, senderName: "System", color: _text2, isMe: false, isSystem: true)); });
     _scrollToBottom();
   }
 
@@ -1414,6 +1543,93 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
         });
       }
     });
+  }
+
+  Future<void> _openFileViewer(String fileName, String senderName) async {
+    // Find the file path from saved location
+    String? filePath;
+    try {
+      if (Platform.isAndroid) {
+        // On Android, files are in Downloads/Synq/
+        filePath = '/storage/emulated/0/Download/Synq/$fileName';
+      } else {
+        // On Windows, use the save directory or Downloads
+        final downloadsDir = await getDownloadsDirectory();
+        String targetDir = _saveDirectory.isEmpty ? (downloadsDir?.path ?? Directory.current.path) : _saveDirectory;
+        filePath = '$targetDir${Platform.pathSeparator}$fileName';
+      }
+    } catch (e) {
+      debugPrint("Error finding file: $e");
+    }
+
+    if (filePath == null || filePath.isEmpty || !await File(filePath).exists()) {
+      _showMinimalAlert("❌ File not found locally");
+      return;
+    }
+
+    final String resolvedPath = filePath;
+
+    final ext = fileName.toLowerCase().split('.').last;
+    final isImage = ['jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp', 'heic'].contains(ext);
+    final isPdf = ext == 'pdf';
+
+    if (isImage) {
+      // Show image viewer dialog
+      showDialog(
+        context: context,
+        barrierDismissible: true,
+        builder: (ctx) => Center(
+          child: Material(
+            color: Colors.transparent,
+            child: liquidGlassMorphism(
+              radius: 24, opacity: 0.05,
+              child: Container(
+                constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.9, maxHeight: MediaQuery.of(context).size.height * 0.8),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: _panel,
+                        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(child: Text(fileName, style: TextStyle(color: _text1, fontSize: 16, fontWeight: FontWeight.w800), overflow: TextOverflow.ellipsis)),
+                          IconButton(icon: Icon(Icons.close_rounded, color: _text1), onPressed: () => Navigator.pop(ctx)),
+                        ],
+                      ),
+                    ),
+                    Flexible(
+                      child: InteractiveViewer(
+                        minScale: 0.5,
+                        maxScale: 4.0,
+                        child: Image.file(File(resolvedPath), fit: BoxFit.contain),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    } else if (isPdf) {
+      // Open PDF with open_filex
+      try {
+        await OpenFilex.open(resolvedPath);
+      } catch (e) {
+        _showMinimalAlert("❌ Could not open PDF: $e");
+      }
+    } else {
+      // For other files, try to open with system
+      try {
+        await OpenFilex.open(resolvedPath);
+      } catch (e) {
+        _showMinimalAlert("❌ Could not open file: $e");
+      }
+    }
   }
 
   void _gracefulDisconnect(String reason) {
@@ -1593,11 +1809,16 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
     if (msg.type == MsgType.code) {
       contentWidget = Text(msg.text, style: TextStyle(fontFamily: 'Courier', color: _isDarkMode ? const Color(0xFF00FFC2) : const Color(0xFF00C090), height: 1.5, fontSize: 14));
     } else if (msg.type == MsgType.file) {
-      contentWidget = Row(mainAxisSize: MainAxisSize.min, children: [
-        Icon(Icons.file_present_rounded, color: _text1, size: 20),
-        const SizedBox(width: 12),
-        Expanded(child: Text(msg.text, style: TextStyle(color: _text1, fontWeight: FontWeight.w800, fontSize: 15), softWrap: true))
-      ]);
+      contentWidget = GestureDetector(
+        onTap: () => _openFileViewer(msg.text, msg.senderName),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(Icons.file_present_rounded, color: _text1, size: 20),
+          const SizedBox(width: 12),
+          Expanded(child: Text(msg.text, style: TextStyle(color: _text1, fontWeight: FontWeight.w800, fontSize: 15), softWrap: true)),
+          const SizedBox(width: 8),
+          Icon(Icons.open_in_new_rounded, color: _text2, size: 16),
+        ]),
+      );
     } else {
       contentWidget = Text(msg.text, style: TextStyle(color: _text1, fontSize: 16, height: 1.4, fontWeight: FontWeight.w500));
     }
@@ -1613,12 +1834,12 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
       child: GestureDetector(
         onLongPressStart: (details) {
           if (msg.type == MsgType.text || msg.type == MsgType.code) {
-            _showContextMenu(details.globalPosition, msg.text);
+            _showContextMenu(details.globalPosition, msg);
           }
         },
         onSecondaryTapDown: (details) {
           if (msg.type == MsgType.text || msg.type == MsgType.code) {
-            _showContextMenu(details.globalPosition, msg.text);
+            _showContextMenu(details.globalPosition, msg);
           }
         },
         child: Column(
@@ -1666,9 +1887,11 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
     // Determine recipients: selected ones or all peers if none selected
     final recipients = _selectedRecipients.isEmpty ? _peers.keys.toSet() : _selectedRecipients;
     final isPrivate = _selectedRecipients.isNotEmpty;
+    final msgId = '${DateTime.now().millisecondsSinceEpoch}_${Random().nextInt(10000)}';
 
     setState(() {
       _messages.add(SynqMsg(
+        id: msgId,
         text: textToSend,
         type: _selectedInputType,
         senderName: _myDeviceName,
@@ -1684,10 +1907,9 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
 
     try {
       String prefix = _selectedInputType == MsgType.code ? "CODE" : "TEXT";
-      // Format: MSG|TYPE|SENDER_IP|RECIPIENT_IPS|CONTENT
-      // RECIPIENT_IPS is comma-separated list, or "ALL" for broadcast
+      // Format: MSG|TYPE|SENDER_IP|RECIPIENT_IPS|MSG_ID|CONTENT
       final recipientList = recipients.isEmpty ? "ALL" : recipients.join(",");
-      final payload = await encryptText(plaintext: "MSG|$prefix|$_myIp|$recipientList|$textToSend");
+      final payload = await encryptText(plaintext: "MSG|$prefix|$_myIp|$recipientList|$msgId|$textToSend");
       for (String ip in recipients) {
         await sendPing(ip: ip, port: 4444, payload: payload);
       }
@@ -1855,8 +2077,15 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
               try { await sendFile(ip: ip, port: 4444, filePath: path, fileName: name); } catch(e){ debugPrint("File send error: $e"); }
             }
             if (!_isCancelled) {
-               setState(() { 
-                 _messages.add(SynqMsg(text: name, type: MsgType.file, senderName: _myDeviceName, color: _myColor, isMe: true)); 
+               setState(() {
+                 _messages.add(SynqMsg(
+                   id: '${DateTime.now().millisecondsSinceEpoch}_${Random().nextInt(10000)}',
+                   text: name,
+                   type: MsgType.file,
+                   senderName: _myDeviceName,
+                   color: _myColor,
+                   isMe: true,
+                 ));
                  _isScrolledUp = false;
                });
                _scrollToBottom();
@@ -2112,7 +2341,14 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
                 try { await sendFile(ip: ip, port: 4444, filePath: file.path, fileName: file.name); } catch (e) {}
               }
               setState(() {
-                _messages.add(SynqMsg(text: file.name, type: MsgType.file, senderName: _myDeviceName, color: _myColor, isMe: true));
+                _messages.add(SynqMsg(
+                  id: '${DateTime.now().millisecondsSinceEpoch}_${Random().nextInt(10000)}',
+                  text: file.name,
+                  type: MsgType.file,
+                  senderName: _myDeviceName,
+                  color: _myColor,
+                  isMe: true,
+                ));
               });
             }
           } catch (e) { debugPrint("Drag drop error: $e"); }
@@ -2287,8 +2523,8 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
                       const SizedBox(width: 12),
                       MagnifyingScrubBar(
                         isDark: _isDarkMode,
-                        icons: [Icons.people_alt_rounded, _isDarkMode ? Icons.light_mode_rounded : Icons.dark_mode_rounded, Icons.key_rounded, Icons.power_settings_new_rounded],
-                        specificColors: [userColors[1], userColors[2], userColors[0], Colors.redAccent],
+                        icons: [Icons.people_alt_rounded, _isDarkMode ? Icons.light_mode_rounded : Icons.dark_mode_rounded, Icons.key_rounded, Icons.content_copy_rounded, Icons.power_settings_new_rounded],
+                        specificColors: [userColors[1], userColors[2], userColors[0], userColors[3], Colors.redAccent],
                         selectedIndex: -1,
                         itemWidth: 46,
                         height: 38,
@@ -2303,6 +2539,11 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
                           } else if (idx == 2) {
                             _showOtpBubble();
                           } else if (idx == 3) {
+                            setState(() => _autoSaveClipboard = !_autoSaveClipboard);
+                            final p = await SharedPreferences.getInstance();
+                            p.setBool('auto_save_clipboard', _autoSaveClipboard);
+                            _showMinimalAlert(_autoSaveClipboard ? "📋 Clipboard auto-save enabled" : "📋 Clipboard auto-save disabled");
+                          } else if (idx == 4) {
                             _showExitConfirmation();
                           }
                         },
