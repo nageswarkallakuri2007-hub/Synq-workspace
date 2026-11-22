@@ -200,8 +200,9 @@ class SynqMsg {
   final Color color;
   final bool isMe;
   final bool isSystem;
+  final bool isPrivate; // True if sent to specific recipients only
   final DateTime timestamp;
-  SynqMsg({required this.text, required this.type, required this.senderName, required this.color, required this.isMe, this.isSystem = false}) 
+  SynqMsg({required this.text, required this.type, required this.senderName, required this.color, required this.isMe, this.isSystem = false, this.isPrivate = false})
       : timestamp = DateTime.now();
 }
 
@@ -535,21 +536,21 @@ class SynqCore extends StatefulWidget {
 
 class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, WindowListener, TrayListener {
   AppScreen _currentScreen = AppScreen.entry;
-  
+
   String _myIp = "";
   String _myDeviceName = "My Device";
   Color _myColor = userColors[0];
-  String _saveDirectory = ""; 
+  String _saveDirectory = "";
   bool _isDarkMode = true;
 
   bool _isHost = false;
   String _sessionName = "";
   String _hostName = "";
-  final String _sessionOtp = (100000 + Random().nextInt(900000)).toString(); 
-  
+  final String _sessionOtp = (100000 + Random().nextInt(900000)).toString();
+
   bool _isJoining = false;
-  
-  int _sessionSecondsRemaining = 3600; 
+
+  int _sessionSecondsRemaining = 3600;
   Timer? _sessionTimer;
   Timer? _eventTimer;
   Timer? _heartbeatTimer;
@@ -557,22 +558,25 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
   bool _isScanning = false;
   bool _isTransferring = false;
   double _transferProgress = 0.0;
-  String _transferState = ""; 
+  String _transferState = "";
   String _transferFileName = "";
-  final bool _isCancelled = false; 
-  bool _isDragging = false; 
+  final bool _isCancelled = false;
+  bool _isDragging = false;
   bool _isPickingFile = false;
-  
-  bool _isScrolledUp = false; 
+
+  bool _isScrolledUp = false;
 
   MsgType _selectedInputType = MsgType.text;
   MsgType? _currentFilter;
 
   final Map<String, Peer> _peers = {};
-  final Set<String> _blockedIps = {}; 
+  final Set<String> _blockedIps = {};
   final List<SynqMsg> _messages = [];
-  
+
   String _lastClipboardText = "";
+
+  // Recipient selection for private messages
+  final Set<String> _selectedRecipients = {}; // Peer IPs selected as recipients
 
   final TextEditingController _nameCtrl = TextEditingController();
   final TextEditingController _sessionNameCtrl = TextEditingController();
@@ -1291,16 +1295,34 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
                 _showMinimalAlert("⏳ Host extended the session by 10 minutes.");
               }
             } else if (parts[0] == "MSG") {
-               if (parts.length >= 4) {
-                 MsgType t = parts[1] == "CODE" ? MsgType.code : MsgType.text;
-                 String ip = parts[2];
-                 String contentStr = parts.sublist(3).join("|");
-                 Peer? p = _peers[ip];
-                 if (p != null) {
-                    setState(() { _messages.add(SynqMsg(text: contentStr, type: t, senderName: p.name, color: p.color, isMe: false)); });
+              // Format: MSG|TYPE|SENDER_IP|RECIPIENT_IPS|CONTENT
+              if (parts.length >= 5) {
+                MsgType t = parts[1] == "CODE" ? MsgType.code : MsgType.text;
+                String senderIp = parts[2];
+                String recipientList = parts[3];
+                String contentStr = parts.sublist(4).join("|");
+                Peer? p = _peers[senderIp];
+
+                if (p != null) {
+                  // Check if this message is for us
+                  bool isForMe = recipientList == "ALL" || recipientList.split(",").contains(_myIp);
+                  bool isPrivate = recipientList != "ALL";
+
+                  if (isForMe) {
+                    setState(() {
+                      _messages.add(SynqMsg(
+                        text: contentStr,
+                        type: t,
+                        senderName: p.name,
+                        color: p.color,
+                        isMe: false,
+                        isPrivate: isPrivate,
+                      ));
+                    });
                     _scrollToBottom();
-                 }
-               }
+                  }
+                }
+              }
             }
           }
           
@@ -1557,23 +1579,23 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
         padding: const EdgeInsets.symmetric(vertical: 6),
         child: Center(
           child: liquidGlassMorphism(
-            radius: 100, opacity: 0.05, 
+            radius: 100, opacity: 0.05,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8), 
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
               child: Text(msg.text, style: TextStyle(color: _text2, fontSize: 12, fontWeight: FontWeight.w800))
             )
           )
         ),
       );
     }
-    
+
     Widget contentWidget;
     if (msg.type == MsgType.code) {
       contentWidget = Text(msg.text, style: TextStyle(fontFamily: 'Courier', color: _isDarkMode ? const Color(0xFF00FFC2) : const Color(0xFF00C090), height: 1.5, fontSize: 14));
     } else if (msg.type == MsgType.file) {
       contentWidget = Row(mainAxisSize: MainAxisSize.min, children: [
-        Icon(Icons.file_present_rounded, color: _text1, size: 20), 
-        const SizedBox(width: 12), 
+        Icon(Icons.file_present_rounded, color: _text1, size: 20),
+        const SizedBox(width: 12),
         Expanded(child: Text(msg.text, style: TextStyle(color: _text1, fontWeight: FontWeight.w800, fontSize: 15), softWrap: true))
       ]);
     } else {
@@ -1581,8 +1603,8 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
     }
 
     Color baseColor = msg.isMe ? _myColor : msg.color;
-    Color bubbleBgColor = msg.type == MsgType.code 
-      ? (_isDarkMode ? const Color(0xFF0A0A0E).withValues(alpha: 0.6) : Colors.black.withValues(alpha: 0.05)) 
+    Color bubbleBgColor = msg.type == MsgType.code
+      ? (_isDarkMode ? const Color(0xFF0A0A0E).withValues(alpha: 0.6) : Colors.black.withValues(alpha: 0.05))
       : baseColor.withValues(alpha: _isDarkMode ? 0.15 : 0.2);
     BoxBorder? bubbleBorder = Border.all(color: baseColor.withValues(alpha: 0.3), width: 1.0);
 
@@ -1602,7 +1624,21 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
         child: Column(
           crossAxisAlignment: msg.isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
           children: [
-            Padding(padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 6), child: Text("${msg.senderName} • ${msg.timestamp.hour.toString().padLeft(2, '0')}:${msg.timestamp.minute.toString().padLeft(2, '0')}", style: TextStyle(fontSize: 11, color: _text2, fontWeight: FontWeight.w800))),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 6),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text("${msg.senderName} • ${msg.timestamp.hour.toString().padLeft(2, '0')}:${msg.timestamp.minute.toString().padLeft(2, '0')}", style: TextStyle(fontSize: 11, color: _text2, fontWeight: FontWeight.w800)),
+                  if (msg.isPrivate) ...[
+                    const SizedBox(width: 8),
+                    Icon(Icons.lock_rounded, size: 12, color: _myColor),
+                    const SizedBox(width: 2),
+                    Text("Private", style: TextStyle(fontSize: 10, color: _myColor, fontWeight: FontWeight.w900)),
+                  ],
+                ],
+              ),
+            ),
             Container(
               constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.75),
               margin: EdgeInsets.only(left: msg.isMe ? 80 : 20, right: msg.isMe ? 20 : 80, bottom: 16),
@@ -1626,18 +1662,121 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
   Future<void> _handleSendText() async {
     if (_peers.isEmpty || _msgCtrl.text.trim().isEmpty) { return; }
     String textToSend = _msgCtrl.text.trim();
-    setState(() { 
-      _messages.add(SynqMsg(text: textToSend, type: _selectedInputType, senderName: _myDeviceName, color: _myColor, isMe: true)); 
-      _isScrolledUp = false; 
+
+    // Determine recipients: selected ones or all peers if none selected
+    final recipients = _selectedRecipients.isEmpty ? _peers.keys.toSet() : _selectedRecipients;
+    final isPrivate = _selectedRecipients.isNotEmpty;
+
+    setState(() {
+      _messages.add(SynqMsg(
+        text: textToSend,
+        type: _selectedInputType,
+        senderName: _myDeviceName,
+        color: _myColor,
+        isMe: true,
+        isPrivate: isPrivate,
+      ));
+      _isScrolledUp = false;
+      _selectedRecipients.clear(); // Clear selection after sending
     });
     _msgCtrl.clear();
     _scrollToBottom();
-    
-    try { 
+
+    try {
       String prefix = _selectedInputType == MsgType.code ? "CODE" : "TEXT";
-      final payload = await encryptText(plaintext: "MSG|$prefix|$_myIp|$textToSend"); 
-      for (String ip in _peers.keys) { await sendPing(ip: ip, port: 4444, payload: payload); }
+      // Format: MSG|TYPE|SENDER_IP|RECIPIENT_IPS|CONTENT
+      // RECIPIENT_IPS is comma-separated list, or "ALL" for broadcast
+      final recipientList = recipients.isEmpty ? "ALL" : recipients.join(",");
+      final payload = await encryptText(plaintext: "MSG|$prefix|$_myIp|$recipientList|$textToSend");
+      for (String ip in recipients) {
+        await sendPing(ip: ip, port: 4444, payload: payload);
+      }
     } catch (e) { _showMinimalAlert("❌ Network Error."); }
+  }
+
+  void _showRecipientSelector() {
+    if (_peers.isEmpty) {
+      _showMinimalAlert("⚠️ No connected peers");
+      return;
+    }
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (ctx) => liquidGlassMorphism(
+        radius: 24, opacity: 0.15,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 24, 24, 32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text("Select Recipients", style: TextStyle(color: _text1, fontSize: 20, fontWeight: FontWeight.w900)),
+                  if (_selectedRecipients.isNotEmpty)
+                    TextButton(
+                      onPressed: () => setState(() => _selectedRecipients.clear()),
+                      child: Text("Clear All", style: TextStyle(color: _text2, fontWeight: FontWeight.w800)),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(_selectedRecipients.isEmpty
+                  ? "Tap to select. Empty = send to all."
+                  : "${_selectedRecipients.length} recipient(s) selected",
+                style: TextStyle(color: _text2, fontSize: 13)),
+              const SizedBox(height: 16),
+              ..._peers.entries.map((entry) {
+                final ip = entry.key;
+                final peer = entry.value;
+                final isSelected = _selectedRecipients.contains(ip);
+                return BouncyCard(
+                  onTap: () => setState(() {
+                    if (isSelected) {
+                      _selectedRecipients.remove(ip);
+                    } else {
+                      _selectedRecipients.add(ip);
+                    }
+                  }),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                    decoration: BoxDecoration(
+                      color: isSelected ? peer.color.withValues(alpha: 0.2) : (_isDarkMode ? Colors.white : Colors.black).withValues(alpha: 0.05),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: isSelected ? peer.color : (_isDarkMode ? Colors.white : Colors.black).withValues(alpha: 0.1), width: isSelected ? 2 : 1),
+                    ),
+                    child: Row(
+                      children: [
+                        _buildAvatar(name: peer.name, color: peer.color, isHost: false, size: 32),
+                        const SizedBox(width: 12),
+                        Expanded(child: Text(peer.name, style: TextStyle(color: _text1, fontSize: 16, fontWeight: FontWeight.w600))),
+                        if (isSelected)
+                          Icon(Icons.check_circle_rounded, color: peer.color, size: 24)
+                        else
+                          Icon(Icons.radio_button_unchecked_rounded, color: _text2, size: 24),
+                      ],
+                    ),
+                  ),
+                );
+              }).toList(),
+              const SizedBox(height: 16),
+              BouncyCard(
+                onTap: () => Navigator.pop(ctx),
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  decoration: BoxDecoration(color: _myColor, borderRadius: BorderRadius.circular(16)),
+                  child: const Text("Done", textAlign: TextAlign.center, style: TextStyle(color: Colors.black, fontSize: 16, fontWeight: FontWeight.w900)),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _processFolderInDart(String folderPath, String folderName) async {
@@ -1956,7 +2095,7 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
 
   Widget _buildChatScreen() {
     List<SynqMsg> filtered = _currentFilter == null ? _messages : _messages.where((m) => m.type == _currentFilter).toList();
-    
+
     return DropTarget(
       key: const ValueKey('chat_screen'),
       onDragEntered: (_) => setState(() => _isDragging = true),
@@ -1969,8 +2108,12 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
             if (Directory(file.path).existsSync()) {
               await _processFolderInDart(file.path, file.name);
             } else if (File(file.path).existsSync()) {
-              for (String ip in _peers.keys) { try { await sendFile(ip: ip, port: 4444, filePath: file.path, fileName: file.name); } catch(e){} }
-              setState(() { _messages.add(SynqMsg(text: file.name, type: MsgType.file, senderName: _myDeviceName, color: _myColor, isMe: true)); });
+              for (String ip in _peers.keys) {
+                try { await sendFile(ip: ip, port: 4444, filePath: file.path, fileName: file.name); } catch (e) {}
+              }
+              setState(() {
+                _messages.add(SynqMsg(text: file.name, type: MsgType.file, senderName: _myDeviceName, color: _myColor, isMe: true));
+              });
             }
           } catch (e) { debugPrint("Drag drop error: $e"); }
         }
@@ -1993,29 +2136,41 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
                 return true;
               },
               child: ListView.builder(
-                controller: _scrollCtrl, 
+                controller: _scrollCtrl,
                 reverse: true,
-                padding: const EdgeInsets.only(top: 180, bottom: 180), 
-                itemCount: filtered.length, 
-                itemBuilder: (c, i) => _buildChatBubble(filtered[filtered.length - 1 - i])
+                padding: const EdgeInsets.only(top: 180, bottom: 180),
+                itemCount: filtered.length,
+                itemBuilder: (c, i) => _buildChatBubble(filtered[filtered.length - 1 - i]),
               ),
             ),
-            
+
             if (_isTransferring)
               Positioned(
-                top: 140, left: 20, right: 20,
+                top: 140,
+                left: 20,
+                right: 20,
                 child: liquidGlassMorphism(
-                  radius: 16, opacity: 0.15,
+                  radius: 16,
+                  opacity: 0.15,
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text("$_transferState: $_transferFileName - ${(_transferProgress * 100).toStringAsFixed(1)}%", style: TextStyle(color: _myColor, fontSize: 12, fontWeight: FontWeight.w800)),
+                        Text(
+                          "$_transferState: $_transferFileName - ${(_transferProgress * 100).toStringAsFixed(1)}%",
+                          style: TextStyle(color: _myColor, fontSize: 12, fontWeight: FontWeight.w800),
+                        ),
                         const SizedBox(height: 8),
                         Directionality(
                           textDirection: _transferState.contains("Sending") ? TextDirection.ltr : TextDirection.rtl,
-                          child: LinearProgressIndicator(value: _transferProgress > 0 ? _transferProgress : null, backgroundColor: (_isDarkMode ? Colors.white : Colors.black).withValues(alpha: 0.1), color: _myColor, minHeight: 4, borderRadius: BorderRadius.circular(4)),
+                          child: LinearProgressIndicator(
+                            value: _transferProgress > 0 ? _transferProgress : null,
+                            backgroundColor: (_isDarkMode ? Colors.white : Colors.black).withValues(alpha: 0.1),
+                            color: _myColor,
+                            minHeight: 4,
+                            borderRadius: BorderRadius.circular(4),
+                          ),
                         ),
                       ],
                     ),
@@ -2038,14 +2193,14 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text(_sessionName, style: TextStyle(color: _text1, fontSize: 18, fontWeight: FontWeight.w900, letterSpacing: -0.5)), 
+                          Text(_sessionName, style: TextStyle(color: _text1, fontSize: 18, fontWeight: FontWeight.w900, letterSpacing: -0.5)),
                           AnimatedSize(
                             duration: const Duration(milliseconds: 300),
                             curve: Curves.easeOutCubic,
-                            child: _isScrolledUp 
-                              ? const SizedBox.shrink() 
-                              : Padding(padding: const EdgeInsets.only(left: 8), child: Text(_hostName, style: TextStyle(color: _text2, fontSize: 12, fontWeight: FontWeight.w600))),
-                          )
+                            child: _isScrolledUp
+                                ? const SizedBox.shrink()
+                                : Padding(padding: const EdgeInsets.only(left: 8), child: Text(_hostName, style: TextStyle(color: _text2, fontSize: 12, fontWeight: FontWeight.w600))),
+                          ),
                         ],
                       ),
                     ),
@@ -2091,10 +2246,15 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
                     accentColor: _myColor,
                     onSelect: (idx) {
                       setState(() {
-                        if (idx == 0) { _currentFilter = null; }
-                        else if (idx == 1) { _currentFilter = MsgType.text; }
-                        else if (idx == 2) { _currentFilter = MsgType.file; }
-                        else if (idx == 3) { _currentFilter = MsgType.code; }
+                        if (idx == 0) {
+                          _currentFilter = null;
+                        } else if (idx == 1) {
+                          _currentFilter = MsgType.text;
+                        } else if (idx == 2) {
+                          _currentFilter = MsgType.file;
+                        } else if (idx == 3) {
+                          _currentFilter = MsgType.code;
+                        }
                       });
                     },
                   ),
@@ -2120,8 +2280,8 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
                           border: Border.all(color: Colors.redAccent.withValues(alpha: 0.3)),
                         ),
                         child: Text(
-                          "${_sessionSecondsRemaining ~/ 60}:${(_sessionSecondsRemaining % 60).toString().padLeft(2, '0')}", 
-                          style: const TextStyle(color: Color(0xFFFF3366), fontWeight: FontWeight.w900, fontSize: 14)
+                          "${_sessionSecondsRemaining ~/ 60}:${(_sessionSecondsRemaining % 60).toString().padLeft(2, '0')}",
+                          style: const TextStyle(color: Color(0xFFFF3366), fontWeight: FontWeight.w900, fontSize: 14),
                         ),
                       ),
                       const SizedBox(width: 12),
@@ -2129,7 +2289,7 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
                         isDark: _isDarkMode,
                         icons: [Icons.people_alt_rounded, _isDarkMode ? Icons.light_mode_rounded : Icons.dark_mode_rounded, Icons.key_rounded, Icons.power_settings_new_rounded],
                         specificColors: [userColors[1], userColors[2], userColors[0], Colors.redAccent],
-                        selectedIndex: -1, 
+                        selectedIndex: -1,
                         itemWidth: 46,
                         height: 38,
                         accentColor: Colors.white,
@@ -2138,7 +2298,8 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
                             _showUsersBubble();
                           } else if (idx == 1) {
                             setState(() => _isDarkMode = !_isDarkMode);
-                            final p = await SharedPreferences.getInstance(); p.setBool('is_dark_mode', _isDarkMode);
+                            final p = await SharedPreferences.getInstance();
+                            p.setBool('is_dark_mode', _isDarkMode);
                           } else if (idx == 2) {
                             _showOtpBubble();
                           } else if (idx == 3) {
@@ -2151,7 +2312,7 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
                 ),
               ),
             ),
-            
+
             AnimatedAlign(
               duration: const Duration(milliseconds: 400),
               curve: Curves.easeOutCubic,
@@ -2163,125 +2324,175 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
                   child: AnimatedSize(
                     duration: const Duration(milliseconds: 300),
                     curve: Curves.easeOutCubic,
-                    child: _isScrolledUp 
-                      ? BouncyCard(
-                          onTap: () {
-                            setState(() => _isScrolledUp = false);
-                            _scrollToBottom();
-                          },
-                          child: liquidGlassMorphism(
-                            radius: 30, opacity: 0.2,
-                            child: Padding(
-                              padding: const EdgeInsets.all(16),
-                              child: Icon(Icons.keyboard_arrow_down_rounded, color: _myColor, size: 28),
+                    child: _isScrolledUp
+                        ? BouncyCard(
+                            onTap: () {
+                              setState(() => _isScrolledUp = false);
+                              _scrollToBottom();
+                            },
+                            child: liquidGlassMorphism(
+                              radius: 30,
+                              opacity: 0.2,
+                              child: Padding(
+                                padding: const EdgeInsets.all(16),
+                                child: Icon(Icons.keyboard_arrow_down_rounded, color: _myColor, size: 28),
+                              ),
                             ),
-                          ),
-                        )
-                      : liquidGlassMorphism(
-                          radius: 32, opacity: 0.15,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: [
-                                Padding(
-                                  padding: const EdgeInsets.only(bottom: 2),
-                                  child: MagnifyingScrubBar(
-                                    isDark: _isDarkMode,
-                                    icons: const [Icons.code_rounded, Icons.attach_file_rounded],
-                                    selectedIndex: _selectedInputType == MsgType.code ? 0 : -1,
-                                    itemWidth: 50,
-                                    height: 48,
-                                    accentColor: _myColor,
-                                    onSelect: (idx) {
-                                      if (idx == 0) {
-                                        setState(() => _selectedInputType = _selectedInputType == MsgType.code ? MsgType.text : MsgType.code);
-                                      } else if (idx == 1) {
-                                        _handleSendFile();
-                                      }
-                                    },
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Focus(
-                                    focusNode: _msgFocusNode,
-                                    child: TextField(
-                                      controller: _msgCtrl, 
-                                      cursorColor: _myColor, 
-                                      style: TextStyle(color: _text1, fontSize: 16),
-                                      keyboardType: _selectedInputType == MsgType.code ? TextInputType.visiblePassword : TextInputType.multiline,
-                                      autocorrect: _selectedInputType != MsgType.code,
-                                      enableSuggestions: _selectedInputType != MsgType.code,
-                                      textInputAction: TextInputAction.newline,
-                                      inputFormatters: [LengthLimitingTextInputFormatter(50000)],
-                                      minLines: 1,
-                                      maxLines: 5,
-                                      decoration: InputDecoration(
-                                        counterText: "",
-                                        hintText: _selectedInputType == MsgType.code ? "Paste code..." : "Message...", 
-                                        hintStyle: TextStyle(color: _text2.withValues(alpha: 0.5)), 
-                                        filled: true, 
-                                        fillColor: (_isDarkMode ? Colors.white : Colors.black).withValues(alpha: 0.05), 
-                                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(32), borderSide: BorderSide.none), 
-                                        contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-                                        suffixIcon: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            if (_msgCtrl.text.isNotEmpty)
-                                              Padding(
-                                                padding: const EdgeInsets.only(right: 8.0),
-                                                child: BouncyCard(
-                                                  onTap: () => _msgCtrl.clear(),
-                                                  child: Container(
-                                                    padding: const EdgeInsets.all(6),
-                                                    decoration: BoxDecoration(color: (_isDarkMode ? Colors.white : Colors.black).withValues(alpha: 0.1), shape: BoxShape.circle),
-                                                    child: Icon(Icons.close_rounded, color: _text2, size: 16),
-                                                  ),
-                                                ),
-                                              ),
-                                            Padding(
-                                              padding: const EdgeInsets.only(right: 6.0),
-                                              child: BouncyCard(
-                                                onTap: _handleSendText,
-                                                child: Container(
-                                                  padding: const EdgeInsets.all(8),
-                                                  decoration: BoxDecoration(color: _myColor.withValues(alpha: 0.2), shape: BoxShape.circle),
-                                                  child: Icon(Icons.send_rounded, color: _myColor, size: 18),
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
+                          )
+                        : _buildChatInputArea(),
                   ),
                 ),
               ),
             ),
-            
+
             if (_isDragging)
               Positioned.fill(
                 child: liquidGlassMorphism(
-                  radius: 0, opacity: 0.15, glowColor: _myColor,
+                  radius: 0,
+                  opacity: 0.15,
+                  glowColor: _myColor,
                   child: Center(
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.cloud_upload_rounded, size: 100, color: _myColor), 
-                        const SizedBox(height: 24), 
-                        Text("Drop to send to ${_peers.length} peers", style: TextStyle(color: _myColor, fontSize: 24, fontWeight: FontWeight.w900))
+                        Icon(Icons.cloud_upload_rounded, size: 100, color: _myColor),
+                        const SizedBox(height: 24),
+                        Text("Drop to send to ${_peers.length} peers", style: TextStyle(color: _myColor, fontSize: 24, fontWeight: FontWeight.w900)),
                       ],
                     ),
                   ),
                 ),
               ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildChatInputArea() {
+    return liquidGlassMorphism(
+      radius: 32,
+      opacity: 0.15,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (_selectedRecipients.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    Icon(Icons.lock_rounded, size: 14, color: _myColor),
+                    ..._selectedRecipients.map((ip) {
+                      final peer = _peers[ip];
+                      if (peer == null) return const SizedBox.shrink();
+                      return Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: peer.color.withValues(alpha: 0.2),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: peer.color.withValues(alpha: 0.5)),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(peer.name, style: TextStyle(color: peer.color, fontSize: 12, fontWeight: FontWeight.w800)),
+                            const SizedBox(width: 4),
+                            GestureDetector(
+                              onTap: () => setState(() => _selectedRecipients.remove(ip)),
+                              child: Icon(Icons.close_rounded, size: 14, color: peer.color),
+                            ),
+                          ],
+                        ),
+                      );
+                    }).toList(),
+                  ],
+                ),
+              ),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 2),
+                  child: MagnifyingScrubBar(
+                    isDark: _isDarkMode,
+                    icons: const [Icons.code_rounded, Icons.attach_file_rounded, Icons.people_alt_rounded],
+                    selectedIndex: _selectedInputType == MsgType.code ? 0 : -1,
+                    itemWidth: 50,
+                    height: 48,
+                    accentColor: _myColor,
+                    onSelect: (idx) {
+                      if (idx == 0) {
+                        setState(() => _selectedInputType = _selectedInputType == MsgType.code ? MsgType.text : MsgType.code);
+                      } else if (idx == 1) {
+                        _handleSendFile();
+                      } else if (idx == 2) {
+                        _showRecipientSelector();
+                      }
+                    },
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Focus(
+                    focusNode: _msgFocusNode,
+                    child: TextField(
+                      controller: _msgCtrl,
+                      cursorColor: _myColor,
+                      style: TextStyle(color: _text1, fontSize: 16),
+                      keyboardType: _selectedInputType == MsgType.code ? TextInputType.visiblePassword : TextInputType.multiline,
+                      autocorrect: _selectedInputType != MsgType.code,
+                      enableSuggestions: _selectedInputType != MsgType.code,
+                      textInputAction: TextInputAction.newline,
+                      inputFormatters: [LengthLimitingTextInputFormatter(50000)],
+                      minLines: 1,
+                      maxLines: 5,
+                      decoration: InputDecoration(
+                        counterText: "",
+                        hintText: _selectedInputType == MsgType.code ? "Paste code..." : "Message...",
+                        hintStyle: TextStyle(color: _text2.withValues(alpha: 0.5)),
+                        filled: true,
+                        fillColor: (_isDarkMode ? Colors.white : Colors.black).withValues(alpha: 0.05),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(32), borderSide: BorderSide.none),
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+                        suffixIcon: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (_msgCtrl.text.isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.only(right: 8.0),
+                                child: BouncyCard(
+                                  onTap: () => _msgCtrl.clear(),
+                                  child: Container(
+                                    padding: const EdgeInsets.all(6),
+                                    decoration: BoxDecoration(color: (_isDarkMode ? Colors.white : Colors.black).withValues(alpha: 0.1), shape: BoxShape.circle),
+                                    child: Icon(Icons.close_rounded, color: _text2, size: 16),
+                                  ),
+                                ),
+                              ),
+                            Padding(
+                              padding: const EdgeInsets.only(right: 6.0),
+                              child: BouncyCard(
+                                onTap: _handleSendText,
+                                child: Container(
+                                  padding: const EdgeInsets.all(8),
+                                  decoration: BoxDecoration(color: _myColor.withValues(alpha: 0.2), shape: BoxShape.circle),
+                                  child: Icon(Icons.send_rounded, color: _myColor, size: 18),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ],
         ),
       ),
