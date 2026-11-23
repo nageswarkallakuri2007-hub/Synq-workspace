@@ -19,6 +19,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:open_filex/open_filex.dart';
 
 String? rustBootError;
@@ -1728,7 +1729,37 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
        _showMinimalAlert("⚠️ Please enter the 6-digit OTP");
     }
   }
-  
+
+  Future<void> _scanQrCodeToJoin() async {
+    if (!Platform.isAndroid && !Platform.isIOS) {
+      _showMinimalAlert("QR scanning is only available on mobile devices");
+      return;
+    }
+
+    // Request camera permission
+    final cameraPermission = await Permission.camera.request();
+    if (!cameraPermission.isGranted) {
+      _showMinimalAlert("❌ Camera permission required for QR scanning");
+      return;
+    }
+
+    // Navigate to QR scanner page
+    if (!mounted) return;
+
+    final result = await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => _QrScannerScreen(
+          onScan: (String otp) {
+            _joinPinCtrl.text = otp;
+            Navigator.pop(context);
+            _submitJoinAction();
+          },
+        ),
+      ),
+    );
+  }
+
   Future<void> _attemptJoinWithOtp(String otp) async {
     setState(() => _isJoining = true);
     _showMinimalAlert("🔍 Scanning network for session...");
@@ -2292,7 +2323,7 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
                               alignment: Alignment.center,
                               children: [
                                 Opacity(
-                                  opacity: 0, 
+                                  opacity: 0,
                                   child: TextField(
                                     controller: _joinPinCtrl, keyboardType: TextInputType.number, maxLength: 6,
                                     focusNode: _otpFocusNode,
@@ -2312,7 +2343,17 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
                             color: userColors[1],
                             text: "Find & Join",
                             textColor: Colors.black,
-                          )
+                          ),
+                          const SizedBox(height: 24),
+                          // QR Code scan button for mobile
+                          if (Platform.isAndroid || Platform.isIOS)
+                            RadarButton(
+                              isScanning: false,
+                              onTap: _scanQrCodeToJoin,
+                              color: userColors[0],
+                              text: "Scan QR Code",
+                              textColor: Colors.black,
+                            ),
                         ],
                       ),
                     ),
@@ -2441,6 +2482,25 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
                                 ? const SizedBox.shrink()
                                 : Padding(padding: const EdgeInsets.only(left: 8), child: Text(_hostName, style: TextStyle(color: _text2, fontSize: 12, fontWeight: FontWeight.w600))),
                           ),
+                          if (_isHost && _sessionOtp.isNotEmpty) ...[
+                            const SizedBox(width: 12),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: userColors[0].withValues(alpha: 0.2),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: userColors[0].withValues(alpha: 0.5)),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.vpn_key_rounded, size: 14, color: userColors[0]),
+                                  const SizedBox(width: 4),
+                                  Text(_sessionOtp, style: TextStyle(color: userColors[0], fontSize: 14, fontWeight: FontWeight.w900, letterSpacing: 2)),
+                                ],
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -2810,3 +2870,84 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
     );
   }
 }
+
+// QR Scanner Screen for mobile join
+class _QrScannerScreen extends StatefulWidget {
+  final Function(String) onScan;
+  const _QrScannerScreen({required this.onScan});
+
+  @override
+  State<_QrScannerScreen> createState() => _QrScannerScreenState();
+}
+
+class _QrScannerScreenState extends State<_QrScannerScreen> {
+  MobileScannerController controller = MobileScannerController();
+  bool _scanned = false;
+
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        title: Text("Scan QR Code", style: TextStyle(color: Colors.white)),
+        iconTheme: IconThemeData(color: Colors.white),
+        actions: [
+          IconButton(
+            icon: Icon(Icons.flash_on, color: Colors.white),
+            onPressed: () => controller.toggleTorch(),
+          ),
+        ],
+      ),
+      body: Stack(
+        children: [
+          MobileScanner(
+            controller: controller,
+            onDetect: (capture) {
+              if (_scanned) return;
+              final List<Barcode> barcodes = capture.barcodes;
+              for (final barcode in barcodes) {
+                if (barcode.rawValue != null && barcode.rawValue!.startsWith('synq://join')) {
+                  setState(() => _scanned = true);
+                  final uri = Uri.parse(barcode.rawValue!);
+                  final otp = uri.queryParameters['otp'];
+                  if (otp != null && otp.length == 6) {
+                    widget.onScan(otp);
+                    return;
+                  }
+                }
+              }
+            },
+          ),
+          Center(
+            child: Container(
+              width: 250,
+              height: 250,
+              decoration: BoxDecoration(
+                border: Border.all(color: Colors.white, width: 3),
+                borderRadius: BorderRadius.circular(16),
+              ),
+            ),
+          ),
+          Positioned(
+            bottom: 80,
+            left: 0,
+            right: 0,
+            child: Text(
+              "Align QR code within frame",
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
