@@ -549,7 +549,7 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
   bool _isHost = false;
   String _sessionName = "";
   String _hostName = "";
-  final String _sessionOtp = (100000 + Random().nextInt(900000)).toString();
+  String _sessionOtp = "".toString();
 
   bool _isJoining = false;
 
@@ -1428,9 +1428,13 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
                     });
                     _scrollToBottom();
 
-                    // Auto-save to clipboard on Android if enabled
-                    if (Platform.isAndroid && _autoSaveClipboard && (t == MsgType.text || t == MsgType.code)) {
-                      await Clipboard.setData(ClipboardData(text: contentStr));
+                    // Auto-save to clipboard on this platform if enabled
+                    if (_autoSaveClipboard && (t == MsgType.text || t == MsgType.code)) {
+                      try {
+                        await Clipboard.setData(ClipboardData(text: contentStr));
+                      } catch (e) {
+                        debugPrint("Auto-clipboard save error: $e");
+                      }
                     }
                   }
                 }
