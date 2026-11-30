@@ -1,7 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/scheduler.dart';
-import 'package:flutter/rendering.dart'; 
 import 'dart:io';
 import 'dart:ui';
 import 'dart:math'; 
@@ -69,12 +67,33 @@ Future<void> main() async {
   if (Platform.isWindows || Platform.isMacOS) {
     try {
       await windowManager.ensureInitialized();
-      WindowOptions windowOptions = const WindowOptions(
-        size: Size(1000, 750), 
-        center: true, 
-        backgroundColor: Colors.transparent, 
-        skipTaskbar: false, 
-        titleBarStyle: TitleBarStyle.normal
+      Size adaptiveWindowSize = const Size(860, 700);
+      Size adaptiveMinSize = const Size(360, 520);
+      try {
+        final displays = WidgetsBinding.instance.platformDispatcher.displays;
+        if (displays.isNotEmpty) {
+          final primary = displays.first;
+          final dpr = primary.devicePixelRatio > 0 ? primary.devicePixelRatio : 1.0;
+          final logicalWidth = primary.size.width / dpr;
+          final logicalHeight = primary.size.height / dpr;
+          final maxUsableW = max(360.0, logicalWidth - 40.0);
+          final maxUsableH = max(520.0, logicalHeight - 80.0);
+          final targetW = (logicalWidth * 0.54).clamp(420.0, min(1020.0, maxUsableW)).toDouble();
+          final targetH = (logicalHeight * 0.84).clamp(560.0, min(1033.0, maxUsableH)).toDouble();
+          adaptiveWindowSize = Size(targetW, targetH);
+          adaptiveMinSize = Size(min(360.0, maxUsableW), min(520.0, maxUsableH));
+        }
+      } catch (e) {
+        debugPrint("Display size detection error: $e");
+      }
+
+      WindowOptions windowOptions = WindowOptions(
+        size: adaptiveWindowSize,
+        minimumSize: adaptiveMinSize,
+        center: true,
+        backgroundColor: Colors.transparent,
+        skipTaskbar: false,
+        titleBarStyle: TitleBarStyle.normal,
       );
       windowManager.waitUntilReadyToShow(windowOptions, () async { 
         await windowManager.show(); 
@@ -102,87 +121,95 @@ class SynqApp extends StatelessWidget {
   }
 }
 
-class Star {
-  double x, y, z, pz;
-  Star({required this.x, required this.y, required this.z}) : pz = z;
-}
-
-class AnimMasterStarfield extends StatefulWidget {
-  final Color glowColor;
+class _StaticWallpaper extends StatelessWidget {
   final bool isDark;
-  const AnimMasterStarfield({super.key, required this.glowColor, required this.isDark});
-
-  @override
-  State<AnimMasterStarfield> createState() => _AnimMasterStarfieldState();
-}
-
-class _AnimMasterStarfieldState extends State<AnimMasterStarfield> with SingleTickerProviderStateMixin {
-  late Ticker _ticker;
-  List<Star> stars = [];
-  final int numStars = 250;
-  final Random rnd = Random();
-
-  @override
-  void initState() {
-    super.initState();
-    for (int i = 0; i < numStars; i++) {
-      stars.add(Star(x: rnd.nextDouble() * 2000 - 1000, y: rnd.nextDouble() * 2000 - 1000, z: rnd.nextDouble() * 1000));
-    }
-    _ticker = createTicker((_) => setState(() {}));
-    _ticker.start();
-  }
-
-  @override
-  void dispose() {
-    _ticker.dispose();
-    super.dispose();
-  }
+  final bool isChat;
+  const _StaticWallpaper({required this.isDark, required this.isChat});
 
   @override
   Widget build(BuildContext context) {
-    return CustomPaint(painter: StarfieldPainter(stars: stars, color: widget.glowColor, isDark: widget.isDark), size: Size.infinite);
+    final String assetPath = isChat
+        ? (isDark ? 'assets/wallpapers/chat_dark.jpg' : 'assets/wallpapers/chat_light.jpg')
+        : (isDark ? 'assets/wallpapers/home_dark.jpg' : 'assets/wallpapers/home_light.jpg');
+    final Color baseColor = isDark ? const Color(0xFF080D18) : const Color(0xFFEEF2F8);
+    final Color overlayColor = isDark
+        ? const Color(0xFF080D18).withValues(alpha: isChat ? 0.30 : 0.16)
+        : const Color(0xFFEEF2F8).withValues(alpha: isChat ? 0.18 : 0.08);
+
+    return ColoredBox(
+      color: baseColor,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Image.asset(
+            assetPath,
+            fit: BoxFit.cover,
+            alignment: Alignment.center,
+            width: double.infinity,
+            height: double.infinity,
+            filterQuality: FilterQuality.medium,
+            gaplessPlayback: true,
+          ),
+          ColoredBox(color: overlayColor),
+        ],
+      ),
+    );
   }
 }
 
-class StarfieldPainter extends CustomPainter {
-  final List<Star> stars;
+/// Hot-dog / Oreo menu icon: thin outer bars + fuller rounded center bar
+class _OreoHotDogMenuIcon extends StatelessWidget {
   final Color color;
-  final bool isDark;
-  final Random rnd = Random();
+  final double size;
+  const _OreoHotDogMenuIcon({required this.color, this.size = 20});
 
-  StarfieldPainter({required this.stars, required this.color, required this.isDark});
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      size: Size(size, size),
+      painter: _OreoHotDogPainter(color: color),
+    );
+  }
+}
+
+class _OreoHotDogPainter extends CustomPainter {
+  final Color color;
+  const _OreoHotDogPainter({required this.color});
 
   @override
   void paint(Canvas canvas, Size size) {
-    final paint = Paint()..color = isDark ? Colors.white : Colors.black87..strokeWidth = 1.0..strokeCap = StrokeCap.round;
-    double cx = size.width / 2;
-    double cy = size.height / 2;
-    double speed = 0.15; 
+    final paint = Paint()..color = color..style = PaintingStyle.fill;
+    final w = size.width;
+    final h = size.height;
 
-    for (var star in stars) {
-      star.pz = star.z;
-      star.z -= speed;
-
-      if (star.z < 1) {
-        star.z = size.width;
-        star.x = rnd.nextDouble() * size.width * 2 - size.width;
-        star.y = rnd.nextDouble() * size.height * 2 - size.height;
-        star.pz = star.z;
-      }
-
-      double sx = (star.x / star.z) * size.width + cx;
-      double sy = (star.y / star.z) * size.height + cy;
-      double px = (star.x / star.pz) * size.width + cx;
-      double py = (star.y / star.pz) * size.height + cy;
-
-      double depthOpacity = (1 - (star.z / size.width)).clamp(0.0, 1.0);
-      paint.color = (isDark ? Colors.white : Colors.black87).withValues(alpha: depthOpacity * 0.5); 
-      paint.strokeWidth = (1 - (star.z / size.width)) * 2;
-      canvas.drawLine(Offset(px, py), Offset(sx, sy), paint);
-    }
+    // Top cookie / bun
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromCenter(center: Offset(w / 2, h * 0.24), width: w * 0.62, height: h * 0.13),
+        Radius.circular(h * 0.07),
+      ),
+      paint,
+    );
+    // Center cream / hot-dog (wider & slightly fuller)
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromCenter(center: Offset(w / 2, h * 0.50), width: w * 0.90, height: h * 0.18),
+        Radius.circular(h * 0.09),
+      ),
+      paint,
+    );
+    // Bottom cookie / bun
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromCenter(center: Offset(w / 2, h * 0.76), width: w * 0.62, height: h * 0.13),
+        Radius.circular(h * 0.07),
+      ),
+      paint,
+    );
   }
+
   @override
-  bool shouldRepaint(covariant StarfieldPainter oldDelegate) => true;
+  bool shouldRepaint(covariant _OreoHotDogPainter oldDelegate) => oldDelegate.color != color;
 }
 
 enum AppScreen { entry, hostSetup, joinSetup, chat }
@@ -192,8 +219,17 @@ class Peer {
   final String ip;
   String name;
   final Color color;
+  String platform;
+  bool isHost;
   DateTime lastHeartbeat;
-  Peer({required this.ip, required this.name, required this.color, required this.lastHeartbeat});
+  Peer({
+    required this.ip,
+    required this.name,
+    required this.color,
+    required this.lastHeartbeat,
+    this.platform = 'unknown',
+    this.isHost = false,
+  });
 }
 
 class SynqMsg {
@@ -311,14 +347,27 @@ class _RadarButtonState extends State<RadarButton> with SingleTickerProviderStat
 
 class ParallaxActionCard extends StatefulWidget {
   final String title;
+  final String? subtitle;
   final IconData icon;
   final Color color;
   final bool isMobile;
   final Color panelColor;
   final Color textColor;
+  final bool isDark;
   final VoidCallback onTap;
 
-  const ParallaxActionCard({super.key, required this.title, required this.icon, required this.color, required this.isMobile, required this.panelColor, required this.textColor, required this.onTap});
+  const ParallaxActionCard({
+    super.key,
+    required this.title,
+    this.subtitle,
+    required this.icon,
+    required this.color,
+    required this.isMobile,
+    required this.panelColor,
+    required this.textColor,
+    this.isDark = true,
+    required this.onTap,
+  });
 
   @override
   State<ParallaxActionCard> createState() => _ParallaxActionCardState();
@@ -328,32 +377,35 @@ class _ParallaxActionCardState extends State<ParallaxActionCard> with SingleTick
   late AnimationController _anim;
   double rx = 0.0;
   double ry = 0.0;
+  bool _hovered = false;
 
   @override
   void initState() {
     super.initState();
-    _anim = AnimationController(vsync: this, duration: const Duration(milliseconds: 150));
+    _anim = AnimationController(vsync: this, duration: const Duration(milliseconds: 140));
   }
-  
+
   @override
   void dispose() { _anim.dispose(); super.dispose(); }
 
   void _updateTilt(Offset pos, Size size) {
     setState(() {
-      rx = (pos.dy - size.height / 2) / (size.height / 2) * -0.1;
-      ry = (pos.dx - size.width / 2) / (size.width / 2) * 0.1;
+      rx = (pos.dy - size.height / 2) / (size.height / 2) * -0.07;
+      ry = (pos.dx - size.width / 2) / (size.width / 2) * 0.07;
+      _hovered = true;
     });
   }
 
-  void _resetTilt() => setState(() { rx = 0.0; ry = 0.0; });
+  void _resetTilt() => setState(() { rx = 0.0; ry = 0.0; _hovered = false; });
 
   @override
   Widget build(BuildContext context) {
+    final rimColor = widget.isDark ? Colors.white : Colors.black;
     return MouseRegion(
       onHover: (e) {
         if (context.size != null) _updateTilt(e.localPosition, context.size!);
       },
-      onExit: (e) => _resetTilt(),
+      onExit: (_) => _resetTilt(),
       child: GestureDetector(
         onPanUpdate: (d) {
           if (context.size != null) _updateTilt(d.localPosition, context.size!);
@@ -363,27 +415,75 @@ class _ParallaxActionCardState extends State<ParallaxActionCard> with SingleTick
         onTapUp: (_) { _anim.reverse(); _resetTilt(); widget.onTap(); },
         onTapCancel: () { _anim.reverse(); _resetTilt(); },
         child: ScaleTransition(
-          scale: Tween<double>(begin: 1.0, end: 0.92).animate(_anim),
+          scale: Tween<double>(begin: 1.0, end: 0.94).animate(_anim),
           child: Transform(
             transform: Matrix4.identity()..setEntry(3, 2, 0.001)..rotateX(rx)..rotateY(ry),
             alignment: Alignment.center,
-            child: Container(
-              width: widget.isMobile ? double.infinity : 220,
-              padding: const EdgeInsets.symmetric(vertical: 40, horizontal: 24),
-              decoration: BoxDecoration(
-                color: widget.panelColor.withValues(alpha: 0.5),
-                borderRadius: BorderRadius.circular(32),
-                border: Border.all(color: widget.color.withValues(alpha: 0.3), width: 1.5),
-                boxShadow: [BoxShadow(color: widget.color.withValues(alpha: 0.1), blurRadius: 30, spreadRadius: -5)],
-                gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [widget.color.withValues(alpha: 0.15), widget.color.withValues(alpha: 0.0)]),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(widget.icon, size: 56, color: widget.color),
-                  const SizedBox(height: 20),
-                  Text(widget.title, textAlign: TextAlign.center, style: TextStyle(color: widget.textColor, fontSize: 20, fontWeight: FontWeight.w800)),
-                ],
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(28),
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 220),
+                  width: widget.isMobile ? double.infinity : null,
+                  padding: EdgeInsets.symmetric(vertical: widget.isMobile ? 24 : 32, horizontal: 22),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(28),
+                    border: Border.all(
+                      color: _hovered
+                          ? widget.color.withValues(alpha: 0.55)
+                          : rimColor.withValues(alpha: widget.isDark ? 0.14 : 0.10),
+                      width: 1.2,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: widget.color.withValues(alpha: _hovered ? 0.22 : 0.08),
+                        blurRadius: _hovered ? 28 : 18,
+                        spreadRadius: -4,
+                      ),
+                    ],
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        widget.color.withValues(alpha: widget.isDark ? 0.18 : 0.14),
+                        widget.panelColor.withValues(alpha: widget.isDark ? 0.35 : 0.65),
+                      ],
+                    ),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: widget.color.withValues(alpha: 0.16),
+                          border: Border.all(color: widget.color.withValues(alpha: 0.35)),
+                        ),
+                        child: Icon(widget.icon, size: 32, color: widget.color),
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        widget.title,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: widget.textColor, fontSize: 18, fontWeight: FontWeight.w800, letterSpacing: -0.3),
+                      ),
+                      if (widget.subtitle != null) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          widget.subtitle!,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: widget.textColor.withValues(alpha: 0.55),
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
@@ -396,6 +496,7 @@ class _ParallaxActionCardState extends State<ParallaxActionCard> with SingleTick
 class MagnifyingScrubBar extends StatefulWidget {
   final List<String>? labels;
   final List<IconData>? icons;
+  final List<Widget Function(Color color)?>? customBuilders;
   final List<Color>? specificColors;
   final int selectedIndex;
   final ValueChanged<int> onSelect;
@@ -408,6 +509,7 @@ class MagnifyingScrubBar extends StatefulWidget {
     super.key,
     this.labels,
     this.icons,
+    this.customBuilders,
     this.specificColors,
     required this.selectedIndex,
     required this.onSelect,
@@ -429,8 +531,8 @@ class _MagnifyingScrubBarState extends State<MagnifyingScrubBar> {
   Widget build(BuildContext context) {
     int count = widget.labels?.length ?? widget.icons!.length;
     double totalWidth = count * widget.itemWidth;
-    Color glassBg = widget.isDark ? Colors.white.withValues(alpha: 0.05) : Colors.black.withValues(alpha: 0.05);
-    Color glassBorder = widget.isDark ? Colors.white.withValues(alpha: 0.1) : Colors.black.withValues(alpha: 0.1);
+    Color glassBg = widget.isDark ? Colors.white.withValues(alpha: 0.08) : Colors.white.withValues(alpha: 0.65);
+    Color glassBorder = widget.isDark ? Colors.white.withValues(alpha: 0.14) : Colors.black.withValues(alpha: 0.08);
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -447,75 +549,86 @@ class _MagnifyingScrubBarState extends State<MagnifyingScrubBar> {
         setState(() { _isDragging = false; _hoveredIndex = null; });
       },
       onTapCancel: () => setState(() { _isDragging = false; _hoveredIndex = null; }),
-      child: Container(
-        width: totalWidth + 12, 
-        height: widget.height + 8,
-        padding: const EdgeInsets.all(4),
-        decoration: BoxDecoration(
-          color: glassBg,
-          borderRadius: BorderRadius.circular(30),
-          border: Border.all(color: glassBorder, width: 1.0),
-          boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.1), blurRadius: 16, offset: const Offset(0, 4))],
-        ),
-        child: Stack(
-          children: [
-            AnimatedPositioned(
-              duration: const Duration(milliseconds: 300),
-              curve: Curves.easeOutCubic,
-              left: widget.selectedIndex >= 0 ? widget.selectedIndex * widget.itemWidth : -widget.itemWidth,
-              top: 0, bottom: 0,
-              width: widget.itemWidth,
-              child: AnimatedOpacity(
-                duration: const Duration(milliseconds: 200),
-                opacity: widget.selectedIndex >= 0 ? 1.0 : 0.0,
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: (widget.specificColors != null && widget.selectedIndex >= 0 ? widget.specificColors![widget.selectedIndex] : widget.accentColor).withValues(alpha: 0.2), 
-                    borderRadius: BorderRadius.circular(20)
-                  ),
-                ),
-              ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(30),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+          child: Container(
+            width: totalWidth + 10,
+            height: widget.height + 8,
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(
+              color: glassBg,
+              borderRadius: BorderRadius.circular(30),
+              border: Border.all(color: glassBorder, width: 1.0),
+              boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.12), blurRadius: 16, offset: const Offset(0, 4))],
             ),
-            if (_isDragging && _hoveredIndex != null)
-              AnimatedPositioned(
-                duration: const Duration(milliseconds: 150),
-                curve: Curves.easeOutCubic,
-                left: _hoveredIndex! * widget.itemWidth,
-                top: 0, bottom: 0,
-                width: widget.itemWidth,
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: widget.isDark ? Colors.white.withValues(alpha: 0.15) : Colors.black.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(20),
-                    boxShadow: [BoxShadow(color: (widget.specificColors != null ? widget.specificColors![_hoveredIndex!] : widget.accentColor).withValues(alpha: 0.2), blurRadius: 10)]
-                  ),
-                ),
-              ),
-            Row(
-              children: List.generate(count, (i) {
-                bool isHovered = i == _hoveredIndex;
-                bool isSelected = i == widget.selectedIndex;
-                double scale = isHovered ? 1.35 : (isSelected ? 1.05 : 1.0);
-                Color activeColor = widget.specificColors != null ? widget.specificColors![i] : widget.accentColor;
-                Color inactiveColor = widget.isDark ? Colors.white54 : Colors.black54;
-                Color itemColor = isHovered || isSelected ? activeColor : inactiveColor;
-
-                return SizedBox(
+            child: Stack(
+              children: [
+                AnimatedPositioned(
+                  duration: const Duration(milliseconds: 300),
+                  curve: Curves.easeOutCubic,
+                  left: widget.selectedIndex >= 0 ? widget.selectedIndex * widget.itemWidth : -widget.itemWidth,
+                  top: 0, bottom: 0,
                   width: widget.itemWidth,
-                  child: Center(
-                    child: AnimatedScale(
-                      duration: const Duration(milliseconds: 200),
-                      curve: Curves.easeOutBack,
-                      scale: scale,
-                      child: widget.labels != null
-                          ? Text(widget.labels![i], style: TextStyle(color: itemColor, fontSize: 11, fontWeight: FontWeight.w900, letterSpacing: 1))
-                          : Icon(widget.icons![i], color: itemColor, size: 22),
+                  child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 200),
+                    opacity: widget.selectedIndex >= 0 ? 1.0 : 0.0,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: (widget.specificColors != null && widget.selectedIndex >= 0 ? widget.specificColors![widget.selectedIndex] : widget.accentColor).withValues(alpha: 0.2),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
                     ),
                   ),
-                );
-              }),
+                ),
+                if (_isDragging && _hoveredIndex != null)
+                  AnimatedPositioned(
+                    duration: const Duration(milliseconds: 150),
+                    curve: Curves.easeOutCubic,
+                    left: _hoveredIndex! * widget.itemWidth,
+                    top: 0, bottom: 0,
+                    width: widget.itemWidth,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: widget.isDark ? Colors.white.withValues(alpha: 0.15) : Colors.black.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(20),
+                        boxShadow: [BoxShadow(color: (widget.specificColors != null ? widget.specificColors![_hoveredIndex!] : widget.accentColor).withValues(alpha: 0.2), blurRadius: 10)],
+                      ),
+                    ),
+                  ),
+                Row(
+                  children: List.generate(count, (i) {
+                    bool isHovered = i == _hoveredIndex;
+                    bool isSelected = i == widget.selectedIndex;
+                    double scale = isHovered ? 1.28 : (isSelected ? 1.05 : 1.0);
+                    Color activeColor = widget.specificColors != null ? widget.specificColors![i] : widget.accentColor;
+                    Color inactiveColor = widget.isDark ? Colors.white60 : Colors.black54;
+                    Color itemColor = isHovered || isSelected ? activeColor : inactiveColor;
+                    final customBuilder = (widget.customBuilders != null && i < widget.customBuilders!.length)
+                        ? widget.customBuilders![i]
+                        : null;
+
+                    return SizedBox(
+                      width: widget.itemWidth,
+                      child: Center(
+                        child: AnimatedScale(
+                          duration: const Duration(milliseconds: 200),
+                          curve: Curves.easeOutBack,
+                          scale: scale,
+                          child: widget.labels != null
+                              ? Text(widget.labels![i], style: TextStyle(color: itemColor, fontSize: 11, fontWeight: FontWeight.w900, letterSpacing: 1))
+                              : (customBuilder != null
+                                  ? customBuilder(itemColor)
+                                  : Icon(widget.icons![i], color: itemColor, size: 20)),
+                        ),
+                      ),
+                    );
+                  }),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );
@@ -550,9 +663,12 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
   bool _isHost = false;
   String _sessionName = "";
   String _hostName = "";
-  String _sessionOtp = "".toString();
+  String _hostIp = "";
+  String _sessionOtp = "";
 
   bool _isJoining = false;
+  String _pendingJoinOtp = "";
+  String? _joinRejectReason;
 
   int _sessionSecondsRemaining = 3600;
   Timer? _sessionTimer;
@@ -572,6 +688,38 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
 
   // Android clipboard auto-save setting
   bool _autoSaveClipboard = true;
+
+  // Trackpad mode
+  bool _isTrackpadMode = false;
+  String? _selectedTrackpadPeerIp;
+  double _trackpadAccumX = 0.0;
+  double _trackpadAccumY = 0.0;
+  double _scrollAccumX = 0.0;
+  double _scrollAccumY = 0.0;
+  bool _trackpadSending = false;
+  bool _trackpadScrollSending = false;
+  bool _trackpadDragLocked = false;
+  double _trackpadSensitivity = 1.8;
+
+  String get _myPlatform => (Platform.isAndroid || Platform.isIOS) ? 'mobile' : 'desktop';
+
+  List<Peer> get _trackpadTargetPeers {
+    final desktops = _peers.values.where((p) => p.platform == 'desktop').toList();
+    if (desktops.isNotEmpty) return desktops;
+    return _peers.values.toList();
+  }
+
+  Peer? get _activeTrackpadPeer {
+    if (_selectedTrackpadPeerIp != null && _peers.containsKey(_selectedTrackpadPeerIp)) {
+      return _peers[_selectedTrackpadPeerIp];
+    }
+    final targets = _trackpadTargetPeers;
+    if (targets.isNotEmpty) {
+      _selectedTrackpadPeerIp = targets.first.ip;
+      return targets.first;
+    }
+    return null;
+  }
 
   MsgType _selectedInputType = MsgType.text;
   MsgType? _currentFilter;
@@ -595,11 +743,12 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
   late final FocusNode _otpFocusNode;
 
   static const MethodChannel _mediaChannel = MethodChannel('com.surya.synq/media');
+  static const MethodChannel _deepLinkChannel = MethodChannel('com.surya.synq/deeplink');
 
-  Color get _bg => _isDarkMode ? const Color(0xFF030305) : const Color(0xFFE5E5EA);
-  Color get _panel => _isDarkMode ? const Color(0xFF11111A) : const Color(0xFFFFFFFF);
-  Color get _text1 => _isDarkMode ? Colors.white : Colors.black87;
-  Color get _text2 => _isDarkMode ? const Color(0xFF8E8E9F) : const Color(0xFF8E8E93);
+  Color get _bg => _isDarkMode ? const Color(0xFF080D18) : const Color(0xFFEEF2F8);
+  Color get _panel => _isDarkMode ? const Color(0xFF101D32) : const Color(0xFFFFFFFF);
+  Color get _text1 => _isDarkMode ? const Color(0xFFF5F7FA) : const Color(0xFF101D32);
+  Color get _text2 => _isDarkMode ? const Color(0xFFA5B4C8) : const Color(0xFF5A687E);
 
   @override
   void initState() {
@@ -639,13 +788,68 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
       await [Permission.notification, Permission.manageExternalStorage, Permission.storage, Permission.location, Permission.ignoreBatteryOptimizations].request();
     }
     final prefs = await SharedPreferences.getInstance();
-    _myDeviceName = prefs.getString('custom_device_name') ?? (Platform.isAndroid ? "Mobile Node" : "Desktop Node");
+    final savedName = prefs.getString('custom_device_name');
+    if (savedName == null || savedName.trim().isEmpty || savedName == "Mobile Node" || savedName == "Desktop Node") {
+      _myDeviceName = Platform.isAndroid || Platform.isIOS ? "Mobile" : "Desktop";
+    } else {
+      _myDeviceName = savedName;
+    }
     _isDarkMode = prefs.getBool('is_dark_mode') ?? true;
     _autoSaveClipboard = prefs.getBool('auto_save_clipboard') ?? true;
     _nameCtrl.text = _myDeviceName;
     await _bootRustEngine();
 
+    final initialIp = await _resolveBestLocalIp();
+    if (initialIp != null) {
+      _myIp = initialIp;
+    }
+
+    if (Platform.isAndroid) {
+      await _setupDeepLinkHandling();
+    }
+
     Future.delayed(const Duration(seconds: 4), _startAutoDiscovery);
+  }
+
+  Future<void> _setupDeepLinkHandling() async {
+    _deepLinkChannel.setMethodCallHandler((call) async {
+      if (call.method == 'onDeepLink' && call.arguments is String) {
+        await _handleDeepLinkUri(call.arguments as String);
+      }
+    });
+    try {
+      final initialLink = await _deepLinkChannel.invokeMethod<String>('getInitialLink');
+      if (initialLink != null && initialLink.isNotEmpty) {
+        await _handleDeepLinkUri(initialLink);
+      }
+    } catch (e) {
+      debugPrint("Deep link init error: $e");
+    }
+  }
+
+  Future<void> _handleDeepLinkUri(String rawUri) async {
+    final uri = Uri.tryParse(rawUri.trim());
+    if (uri == null || uri.scheme != 'synq') return;
+    final otp = uri.queryParameters['otp']?.trim() ?? '';
+    final ip = uri.queryParameters['ip']?.trim();
+    final port = int.tryParse(uri.queryParameters['port'] ?? '') ?? 4444;
+    if (!RegExp(r'^\d{6}$').hasMatch(otp)) {
+      _showMinimalAlert("❌ Invalid Synq join link.");
+      return;
+    }
+    if (_currentScreen == AppScreen.chat) {
+      _showMinimalAlert("⚠️ Leave the current session before joining another.");
+      return;
+    }
+    if (!mounted) return;
+    _closeAllDialogs();
+    setState(() {
+      _isHost = false;
+      _isJoining = false;
+      _joinPinCtrl.text = otp;
+      _currentScreen = AppScreen.joinSetup;
+    });
+    await _attemptJoinWithOtp(otp, targetHostIp: ip, targetPort: port);
   }
 
   @override
@@ -717,28 +921,41 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
     finally { _isPickingFile = false; }
   }
 
-  Widget liquidGlassMorphism({required Widget child, double radius = 32, double opacity = 0.05, Color? glowColor}) {
-    Color baseColor = _isDarkMode ? Colors.white : Colors.black;
+  Widget liquidGlassMorphism({required Widget child, double radius = 32, double opacity = 0.08, Color? glowColor}) {
+    final bool dark = _isDarkMode;
+    final Color tint = dark ? Colors.white : Colors.white;
+    final Color rim = dark ? Colors.white : Colors.black;
+    final double effectiveAlpha = dark ? opacity.clamp(0.05, 0.28) : (0.52 + opacity * 0.6).clamp(0.50, 0.85);
     return Container(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(radius),
         boxShadow: [
-          if (glowColor != null) BoxShadow(color: glowColor.withValues(alpha: 0.1), blurRadius: 20, spreadRadius: -2),
-          BoxShadow(color: Colors.black.withValues(alpha: 0.15), blurRadius: 20, offset: const Offset(0, 8))
-        ], 
+          if (glowColor != null)
+            BoxShadow(color: glowColor.withValues(alpha: dark ? 0.18 : 0.14), blurRadius: 24, spreadRadius: -3),
+          BoxShadow(color: Colors.black.withValues(alpha: dark ? 0.28 : 0.08), blurRadius: 22, offset: const Offset(0, 8)),
+        ],
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(radius),
         child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 30, sigmaY: 30),
+          filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
           child: Container(
             decoration: BoxDecoration(
-              color: baseColor.withValues(alpha: opacity), 
-              borderRadius: BorderRadius.circular(radius), 
-              border: Border.all(color: baseColor.withValues(alpha: _isDarkMode ? 0.1 : 0.05), width: 1.0), 
+              color: tint.withValues(alpha: effectiveAlpha),
+              borderRadius: BorderRadius.circular(radius),
+              border: Border.all(
+                color: glowColor != null
+                    ? glowColor.withValues(alpha: dark ? 0.30 : 0.25)
+                    : rim.withValues(alpha: dark ? 0.14 : 0.09),
+                width: 1.0,
+              ),
               gradient: LinearGradient(
-                begin: Alignment.topLeft, end: Alignment.bottomRight,
-                colors: [baseColor.withValues(alpha: 0.15), baseColor.withValues(alpha: 0.0)],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  Colors.white.withValues(alpha: dark ? 0.16 : 0.72),
+                  (glowColor ?? tint).withValues(alpha: dark ? 0.03 : 0.22),
+                ],
               ),
             ),
             child: child,
@@ -1041,6 +1258,7 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
                   Navigator.pop(ctx);
                   await sendPing(ip: peer.ip, port: 4444, payload: await encryptText(plaintext: "CMD|KICK|$_myIp"));
                   setState(() { _addSystemMessage("${peer.name} was removed."); _peers.remove(peer.ip); });
+                  await _broadcastPeerList();
                 },
                 child: Container(
                   width: double.infinity, padding: const EdgeInsets.symmetric(vertical: 16),
@@ -1055,6 +1273,7 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
                   _blockedIps.add(peer.ip);
                   await sendPing(ip: peer.ip, port: 4444, payload: await encryptText(plaintext: "CMD|BLOCK|$_myIp"));
                   setState(() { _addSystemMessage("${peer.name} was blocked."); _peers.remove(peer.ip); });
+                  await _broadcastPeerList();
                 },
                 child: Container(
                   width: double.infinity, padding: const EdgeInsets.symmetric(vertical: 16),
@@ -1069,29 +1288,142 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
     );
   }
 
-  void _showUsersBubble() {
+  String _platformBadgeLabel(String platform) {
+    if (platform == 'desktop') return 'PC / Laptop';
+    if (platform == 'mobile') return 'Mobile';
+    return 'Device';
+  }
+
+  Widget _buildConnectedDeviceRow({
+    required String name,
+    required Color color,
+    required bool isMe,
+    required bool isHostDevice,
+    required String platform,
+    String? subtitleIp,
+    VoidCallback? onTap,
+  }) {
+    final rowContent = Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: (_isDarkMode ? Colors.white : Colors.black).withValues(alpha: 0.05),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: color.withValues(alpha: 0.25)),
+      ),
+      child: Row(
+        children: [
+          _buildAvatar(name: name, color: color, isHost: isHostDevice, size: 34),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: _text1, fontSize: 13, fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                    if (isMe) ...[
+                      const SizedBox(width: 6),
+                      Text("(You)", style: TextStyle(color: _text2, fontSize: 11, fontWeight: FontWeight.w700)),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  "${isHostDevice ? 'Host' : _platformBadgeLabel(platform)}${subtitleIp != null && subtitleIp.isNotEmpty ? ' • $subtitleIp' : ''}",
+                  style: TextStyle(color: _text2, fontSize: 11, fontWeight: FontWeight.w600),
+                ),
+              ],
+            ),
+          ),
+          if (isHostDevice)
+            Icon(Icons.verified_user_rounded, size: 16, color: userColors[0])
+          else if (onTap != null)
+            Icon(Icons.more_horiz_rounded, size: 16, color: _text2),
+        ],
+      ),
+    );
+    return onTap != null ? BouncyCard(onTap: onTap, child: rowContent) : rowContent;
+  }
+
+  void _showUsersBubble({bool alignLeft = false}) {
     _closeAllDialogs();
     showDialog(
       context: context,
       barrierDismissible: true,
-      barrierColor: Colors.transparent,
+      barrierColor: Colors.black26,
       builder: (ctx) => Align(
-        alignment: Alignment.topRight,
+        alignment: alignLeft ? Alignment.topLeft : Alignment.topRight,
         child: Padding(
-          padding: const EdgeInsets.only(top: 80, right: 20),
+          padding: EdgeInsets.only(top: 74, left: alignLeft ? 16 : 0, right: alignLeft ? 0 : 16),
           child: Material(
             color: Colors.transparent,
             child: liquidGlassMorphism(
-              radius: 24, opacity: 0.15,
-              child: Padding(
+              radius: 24,
+              opacity: 0.22,
+              glowColor: _myColor,
+              child: Container(
+                width: 280,
+                constraints: const BoxConstraints(maxHeight: 380),
                 padding: const EdgeInsets.all(16),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.end,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text("Active Peers", style: TextStyle(color: _text2, fontSize: 12, fontWeight: FontWeight.bold)),
-                    const SizedBox(height: 16),
-                    _buildParticipantList(compact: false),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text("Active People", style: TextStyle(color: _text1, fontSize: 13, fontWeight: FontWeight.w900)),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: _myColor.withValues(alpha: 0.18),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text("${_peers.length + 1}/5", style: TextStyle(color: _myColor, fontSize: 11, fontWeight: FontWeight.w900)),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Flexible(
+                      child: SingleChildScrollView(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _buildConnectedDeviceRow(
+                              name: _myDeviceName,
+                              color: _myColor,
+                              isMe: true,
+                              isHostDevice: _isHost,
+                              platform: _myPlatform,
+                              subtitleIp: _myIp,
+                            ),
+                            ..._peers.values.map((peer) => _buildConnectedDeviceRow(
+                              name: peer.name,
+                              color: peer.color,
+                              isMe: false,
+                              isHostDevice: !_isHost && (peer.isHost || peer.ip == _hostIp || peer.name == _hostName),
+                              platform: peer.platform,
+                              subtitleIp: peer.ip,
+                              onTap: _isHost
+                                  ? () {
+                                      Navigator.pop(ctx);
+                                      _showKickDialog(peer);
+                                    }
+                                  : null,
+                            )),
+                          ],
+                        ),
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -1124,8 +1456,412 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
                   children: [
                     Text("Session OTP", style: TextStyle(color: _text2, fontSize: 12, fontWeight: FontWeight.bold)),
                     const SizedBox(height: 8),
-                    Text(_sessionOtp, style: TextStyle(color: userColors[0], fontSize: 24, fontWeight: FontWeight.w900, letterSpacing: 4)),
+                    GestureDetector(
+                      onTap: _sessionOtp.isEmpty
+                          ? null
+                          : () async {
+                              await Clipboard.setData(ClipboardData(text: _sessionOtp));
+                              if (ctx.mounted) Navigator.pop(ctx);
+                              _showMinimalAlert("✅ OTP copied: $_sessionOtp");
+                            },
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            _sessionOtp.isNotEmpty ? _sessionOtp : "------",
+                            style: TextStyle(color: userColors[0], fontSize: 24, fontWeight: FontWeight.w900, letterSpacing: 4),
+                          ),
+                          if (_sessionOtp.isNotEmpty) ...[
+                            const SizedBox(width: 8),
+                            Icon(Icons.copy_rounded, size: 16, color: _text2),
+                          ],
+                        ],
+                      ),
+                    ),
+                    if (_isHost) ...[
+                      const SizedBox(height: 12),
+                      BouncyCard(
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          _showQrDialog();
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: userColors[0].withValues(alpha: 0.2),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: userColors[0].withValues(alpha: 0.5)),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.qr_code_rounded, size: 16, color: userColors[0]),
+                              const SizedBox(width: 6),
+                              Text("Show QR Code", style: TextStyle(color: userColors[0], fontSize: 12, fontWeight: FontWeight.w800)),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showTrackpadDevicePicker({bool enableAfterPick = false}) {
+    final targets = _trackpadTargetPeers;
+    if (targets.isEmpty) {
+      _showMinimalAlert("⚠️ Connect to a PC/Laptop first.");
+      return;
+    }
+    _closeAllDialogs();
+    showDialog(
+      context: context,
+      barrierDismissible: true,
+      barrierColor: Colors.black38,
+      builder: (ctx) => Center(
+        child: Material(
+          color: Colors.transparent,
+          child: liquidGlassMorphism(
+            radius: 28,
+            opacity: 0.22,
+            glowColor: _myColor,
+            child: Container(
+              width: 310,
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.laptop_mac_rounded, color: _myColor, size: 22),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text("Select Trackpad Target", style: TextStyle(color: _text1, fontSize: 16, fontWeight: FontWeight.w900)),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text("Choose which PC or laptop to control.", style: TextStyle(color: _text2, fontSize: 12)),
+                  const SizedBox(height: 16),
+                  ...targets.map((peer) {
+                    final isSelected = _selectedTrackpadPeerIp == peer.ip;
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: BouncyCard(
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          setState(() {
+                            _selectedTrackpadPeerIp = peer.ip;
+                            if (enableAfterPick) {
+                              _isTrackpadMode = true;
+                              _trackpadAccumX = 0.0;
+                              _trackpadAccumY = 0.0;
+                              _scrollAccumX = 0.0;
+                              _scrollAccumY = 0.0;
+                            }
+                          });
+                          _showMinimalAlert("🖱️ Controlling ${peer.name}");
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                          decoration: BoxDecoration(
+                            color: isSelected
+                                ? peer.color.withValues(alpha: 0.20)
+                                : (_isDarkMode ? Colors.white : Colors.black).withValues(alpha: 0.06),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: isSelected ? peer.color.withValues(alpha: 0.6) : (_isDarkMode ? Colors.white : Colors.black).withValues(alpha: 0.08),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              _buildAvatar(name: peer.name, color: peer.color, isHost: peer.isHost, size: 32),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(peer.name, style: TextStyle(color: _text1, fontSize: 14, fontWeight: FontWeight.w800)),
+                                    Text("${_platformBadgeLabel(peer.platform)} • ${peer.ip}", style: TextStyle(color: _text2, fontSize: 11)),
+                                  ],
+                                ),
+                              ),
+                              Icon(
+                                isSelected ? Icons.check_circle_rounded : Icons.arrow_forward_ios_rounded,
+                                size: 16,
+                                color: isSelected ? peer.color : _text2,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  }),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _toggleTrackpadMode() {
+    if (_isTrackpadMode) {
+      setState(() {
+        _isTrackpadMode = false;
+        if (_trackpadDragLocked) {
+          _trackpadDragLocked = false;
+          _sendTrackpadClick(0, 0, 12);
+        }
+      });
+      _showMinimalAlert("🖱️ Trackpad mode disabled.");
+      return;
+    }
+
+    final targets = _trackpadTargetPeers;
+    if (targets.length > 1) {
+      _showTrackpadDevicePicker(enableAfterPick: true);
+      return;
+    }
+
+    setState(() {
+      _selectedTrackpadPeerIp = targets.isNotEmpty ? targets.first.ip : null;
+      _isTrackpadMode = true;
+      _trackpadAccumX = 0.0;
+      _trackpadAccumY = 0.0;
+      _scrollAccumX = 0.0;
+      _scrollAccumY = 0.0;
+    });
+    _showMinimalAlert(targets.isNotEmpty
+        ? "🖱️ Controlling ${targets.first.name}"
+        : "🖱️ Trackpad mode enabled.");
+  }
+
+  String _sortLabel(MsgType? filter) {
+    if (filter == MsgType.text) return "TEXT";
+    if (filter == MsgType.file) return "FILE";
+    if (filter == MsgType.code) return "CODE";
+    return "ALL";
+  }
+
+  void _showOreoMenu() {
+    _closeAllDialogs();
+    bool sortExpanded = true;
+    showDialog(
+      context: context,
+      barrierDismissible: true,
+      barrierColor: Colors.black26,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setMenuState) => Align(
+          alignment: Alignment.topRight,
+          child: Padding(
+            padding: const EdgeInsets.only(top: 72, right: 16),
+            child: Material(
+              color: Colors.transparent,
+              child: liquidGlassMorphism(
+                radius: 24,
+                opacity: 0.22,
+                glowColor: _myColor,
+                child: Container(
+                  width: 260,
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // Total Persons button
+                      BouncyCard(
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          _showUsersBubble();
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                          decoration: BoxDecoration(
+                            color: (_isDarkMode ? Colors.white : Colors.black).withValues(alpha: 0.06),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(Icons.people_alt_rounded, size: 18, color: userColors[1]),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text("Active People", style: TextStyle(color: _text1, fontSize: 13, fontWeight: FontWeight.w800)),
+                              ),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: userColors[1].withValues(alpha: 0.2),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Text("${_peers.length + 1}/5", style: TextStyle(color: userColors[1], fontSize: 11, fontWeight: FontWeight.w900)),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+
+                      // Clipboard Auto-Save toggle
+                      BouncyCard(
+                        onTap: () async {
+                          setState(() => _autoSaveClipboard = !_autoSaveClipboard);
+                          setMenuState(() {});
+                          final p = await SharedPreferences.getInstance();
+                          p.setBool('auto_save_clipboard', _autoSaveClipboard);
+                          _showMinimalAlert(_autoSaveClipboard ? "📋 Clipboard auto-save enabled" : "📋 Clipboard auto-save disabled");
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                          decoration: BoxDecoration(
+                            color: (_isDarkMode ? Colors.white : Colors.black).withValues(alpha: 0.06),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(Icons.content_copy_rounded, size: 18, color: userColors[3]),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text("Clipboard", style: TextStyle(color: _text1, fontSize: 13, fontWeight: FontWeight.w800)),
+                              ),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: (_autoSaveClipboard ? userColors[3] : _text2).withValues(alpha: 0.2),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Text(
+                                  _autoSaveClipboard ? "ON" : "OFF",
+                                  style: TextStyle(color: _autoSaveClipboard ? userColors[3] : _text2, fontSize: 11, fontWeight: FontWeight.w900),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+
+                      // Sort button with sorting type inside
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: (_isDarkMode ? Colors.white : Colors.black).withValues(alpha: 0.06),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: _myColor.withValues(alpha: 0.25)),
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () => setMenuState(() => sortExpanded = !sortExpanded),
+                              child: Row(
+                                children: [
+                                  Icon(Icons.sort_rounded, size: 18, color: _myColor),
+                                  const SizedBox(width: 10),
+                                  Text("Sort", style: TextStyle(color: _text1, fontSize: 13, fontWeight: FontWeight.w800)),
+                                  const Spacer(),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: _myColor.withValues(alpha: 0.2),
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: Text(
+                                      _sortLabel(_currentFilter),
+                                      style: TextStyle(color: _myColor, fontSize: 11, fontWeight: FontWeight.w900),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (sortExpanded) ...[
+                              const SizedBox(height: 8),
+                              Row(
+                                children: [
+                                  for (final entry in <(String, MsgType?)>[
+                                    ("ALL", null),
+                                    ("TEXT", MsgType.text),
+                                    ("FILE", MsgType.file),
+                                    ("CODE", MsgType.code),
+                                  ])
+                                    Expanded(
+                                      child: GestureDetector(
+                                        onTap: () {
+                                          setState(() => _currentFilter = entry.$2);
+                                          setMenuState(() {});
+                                        },
+                                        child: Container(
+                                          margin: const EdgeInsets.symmetric(horizontal: 2),
+                                          padding: const EdgeInsets.symmetric(vertical: 6),
+                                          decoration: BoxDecoration(
+                                            color: _currentFilter == entry.$2
+                                                ? _myColor.withValues(alpha: 0.25)
+                                                : Colors.transparent,
+                                            borderRadius: BorderRadius.circular(10),
+                                            border: Border.all(
+                                              color: _currentFilter == entry.$2
+                                                  ? _myColor.withValues(alpha: 0.6)
+                                                  : (_isDarkMode ? Colors.white : Colors.black).withValues(alpha: 0.1),
+                                            ),
+                                          ),
+                                          child: Text(
+                                            entry.$1,
+                                            textAlign: TextAlign.center,
+                                            style: TextStyle(
+                                              color: _currentFilter == entry.$2 ? _myColor : _text2,
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.w900,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+
+                      // Theme toggle
+                      BouncyCard(
+                        onTap: () async {
+                          setState(() => _isDarkMode = !_isDarkMode);
+                          setMenuState(() {});
+                          final p = await SharedPreferences.getInstance();
+                          p.setBool('is_dark_mode', _isDarkMode);
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                          decoration: BoxDecoration(
+                            color: (_isDarkMode ? Colors.white : Colors.black).withValues(alpha: 0.06),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(_isDarkMode ? Icons.light_mode_rounded : Icons.dark_mode_rounded, size: 18, color: userColors[2]),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(_isDarkMode ? "Dark Theme" : "Light Theme", style: TextStyle(color: _text1, fontSize: 13, fontWeight: FontWeight.w800)),
+                              ),
+                              Icon(Icons.swap_horiz_rounded, size: 16, color: _text2),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -1196,53 +1932,51 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
     );
   }
 
-  Widget _buildParticipantList({required bool compact}) {
-    List<Widget> avatars = [];
-    avatars.add(BouncyCard(onTap: (){}, child: _buildAvatar(name: _myDeviceName, color: _myColor, isHost: _isHost)));
-    
-    _peers.forEach((ip, peer) {
-      avatars.add(
-        BouncyCard(
-          onTap: () { if (_isHost) { _showKickDialog(peer); } },
-          child: _buildAvatar(name: peer.name, color: peer.color, isHost: (!_isHost && peer.name == _hostName))
-        )
-      );
-    });
-
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        Row(children: avatars.map((a) => Padding(padding: const EdgeInsets.only(right: 8), child: a)).toList()),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          decoration: BoxDecoration(color: (_isDarkMode ? Colors.white : Colors.black).withValues(alpha: 0.05), borderRadius: BorderRadius.circular(16), border: Border.all(color: (_isDarkMode ? Colors.white : Colors.black).withValues(alpha: 0.1), width: 1)),
-          child: Text("${_peers.length + 1}/5", style: TextStyle(color: _text1, fontSize: 12, fontWeight: FontWeight.w800)),
-        )
-      ],
-    );
-  }
-
-  void _submitHostAction() {
+  Future<void> _submitHostAction() async {
     if (_sessionNameCtrl.text.trim().isNotEmpty) {
       FocusScope.of(context).unfocus();
+      final resolvedIp = await _resolveBestLocalIp();
+      if (resolvedIp != null) {
+        _myIp = resolvedIp;
+      }
+      final newOtp = (100000 + Random().nextInt(900000)).toString();
+      if (!mounted) return;
       setState(() {
+        _peers.clear();
+        _messages.clear();
+        _selectedRecipients.clear();
         _sessionName = _sessionNameCtrl.text.trim();
         _hostName = _myDeviceName;
+        _sessionOtp = newOtp;
         _currentScreen = AppScreen.chat;
         _sessionSecondsRemaining = 3600;
       });
       _startTimers();
       _showInitialDialogs();
       Future.delayed(const Duration(milliseconds: 500), _checkClipboardForDraft);
-      Future.delayed(const Duration(milliseconds: 800), _showQrDialog);
+      Future.delayed(const Duration(milliseconds: 800), () {
+        if (mounted && _isHost && _currentScreen == AppScreen.chat) {
+          _showQrDialog();
+        }
+      });
     } else {
       _showMinimalAlert("⚠️ Please enter a session name");
     }
   }
 
-  void _showQrDialog() {
-    if (!_isHost || _myIp.isEmpty) return;
+  Future<void> _showQrDialog() async {
+    if (!_isHost) return;
+    if (_myIp.isEmpty) {
+      final resolved = await _resolveBestLocalIp();
+      if (resolved != null) {
+        _myIp = resolved;
+      }
+    }
+    if (!mounted) return;
+    if (_myIp.isEmpty) {
+      _showMinimalAlert("⚠️ Connect to Wi-Fi/LAN to share QR code. Session OTP: $_sessionOtp");
+      return;
+    }
 
     // QR payload: synq://join?ip=X.X.X.X&port=4444&otp=123456&name=SessionName
     final qrData = 'synq://join?ip=$_myIp&port=4444&otp=$_sessionOtp&name=${Uri.encodeComponent(_sessionName)}';
@@ -1255,44 +1989,45 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
           color: Colors.transparent,
           child: liquidGlassMorphism(
             radius: 36, opacity: 0.1, glowColor: userColors[0],
-            child: Container(
-              width: 360, padding: const EdgeInsets.all(32),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.qr_code_rounded, color: userColors[0], size: 56),
-                  const SizedBox(height: 24),
-                  Text("Scan to Join", textAlign: TextAlign.center, style: TextStyle(color: _text1, fontSize: 20, fontWeight: FontWeight.w900)),
-                  const SizedBox(height: 8),
-                  Text("Share this QR code with nearby devices", textAlign: TextAlign.center, style: TextStyle(color: _text2, fontSize: 14)),
-                  const SizedBox(height: 24),
-                  Container(
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(16),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 360),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(32),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.qr_code_rounded, color: userColors[0], size: 56),
+                    const SizedBox(height: 20),
+                    Text("Scan to Join", textAlign: TextAlign.center, style: TextStyle(color: _text1, fontSize: 20, fontWeight: FontWeight.w900)),
+                    const SizedBox(height: 8),
+                    Text("Share this QR code with nearby devices", textAlign: TextAlign.center, style: TextStyle(color: _text2, fontSize: 14)),
+                    const SizedBox(height: 20),
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: QrImageView(
+                        data: qrData,
+                        version: QrVersions.auto,
+                        size: 220.0,
+                        backgroundColor: Colors.white,
+                      ),
                     ),
-                    child: QrImageView(
-                      data: qrData,
-                      version: QrVersions.auto,
-                      size: 220.0,
-                      backgroundColor: Colors.white,
+                    const SizedBox(height: 20),
+                    Text("OTP: $_sessionOtp", style: TextStyle(color: userColors[0], fontSize: 24, fontWeight: FontWeight.w900, letterSpacing: 4)),
+                    const SizedBox(height: 20),
+                    BouncyCard(
+                      onTap: () => Navigator.pop(ctx),
+                      child: Container(
+                        width: double.infinity, padding: const EdgeInsets.symmetric(vertical: 16),
+                        decoration: BoxDecoration(color: userColors[0], borderRadius: BorderRadius.circular(16)),
+                        child: const Text("Got it", textAlign: TextAlign.center, style: TextStyle(color: Colors.black, fontSize: 16, fontWeight: FontWeight.w900)),
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 24),
-                  Text("OTP: $_sessionOtp", style: TextStyle(color: userColors[0], fontSize: 24, fontWeight: FontWeight.w900, letterSpacing: 4)),
-                  const SizedBox(height: 8),
-                  Text("IP: $_myIp : 4444", style: TextStyle(color: _text2, fontSize: 12, fontFamily: 'monospace')),
-                  const SizedBox(height: 24),
-                  BouncyCard(
-                    onTap: () => Navigator.pop(ctx),
-                    child: Container(
-                      width: double.infinity, padding: const EdgeInsets.symmetric(vertical: 16),
-                      decoration: BoxDecoration(color: userColors[0], borderRadius: BorderRadius.circular(16)),
-                      child: const Text("Got it", textAlign: TextAlign.center, style: TextStyle(color: Colors.black, fontSize: 16, fontWeight: FontWeight.w900)),
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -1301,10 +2036,30 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
     );
   }
 
+  Future<void> _broadcastPeerList() async {
+    if (!_isHost || _peers.isEmpty) return;
+    final List<String> entries = [
+      "$_myIp~${_myDeviceName.replaceAll('~', ' ').replaceAll(';', ' ').replaceAll('|', ' ')}~0~$_myPlatform~1",
+    ];
+    for (final peer in _peers.values) {
+      final idx = userColors.indexOf(peer.color);
+      final colorIdx = idx >= 0 ? idx : 1;
+      final cleanName = peer.name.replaceAll('~', ' ').replaceAll(';', ' ').replaceAll('|', ' ');
+      entries.add("${peer.ip}~$cleanName~$colorIdx~${peer.platform}~0");
+    }
+    final payload = await encryptText(plaintext: "CMD|PEER_LIST|${entries.join(';')}");
+    for (final ip in _peers.keys.toList()) {
+      try {
+        await sendPing(ip: ip, port: 4444, payload: payload);
+      } catch (_) {}
+    }
+  }
+
   Future<void> _bootRustEngine() async {
     try {
       await getEngineStatus();
-      await startServer(port: 4444);
+      final serverStatus = await startServer(port: 4444);
+      debugPrint("Synq server status: $serverStatus");
       _eventTimer = Timer.periodic(const Duration(milliseconds: 100), (timer) async {
         final events = await checkNetworkEvents();
         for (var event in events) {
@@ -1319,7 +2074,35 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
                 });
               }
             }
-            continue; 
+            continue;
+          }
+
+          // Handle trackpad events from network
+          if (event.startsWith("TRACKPAD_MOVE|")) {
+            if (Platform.isWindows || Platform.isMacOS) {
+              var parts = event.split("|");
+              if (parts.length >= 3) {
+                int dx = int.tryParse(parts[1]) ?? 0;
+                int dy = int.tryParse(parts[2]) ?? 0;
+                if (dx != 0 || dy != 0) {
+                  await simulateTrackpadMove(dx: dx, dy: dy);
+                }
+              }
+            }
+            continue;
+          }
+
+          if (event.startsWith("TRACKPAD_CLICK_EV|")) {
+            if (Platform.isWindows || Platform.isMacOS) {
+              var parts = event.split("|");
+              if (parts.length >= 4) {
+                int x = int.tryParse(parts[1]) ?? 0;
+                int y = int.tryParse(parts[2]) ?? 0;
+                int button = int.tryParse(parts[3]) ?? 1;
+                await simulateTrackpadClick(x: x, y: y, button: button);
+              }
+            }
+            continue;
           }
 
           if (event.startsWith("💬 Text received: ")) {
@@ -1329,52 +2112,107 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
 
             if (parts[0] == "SYNQ_OTP") {
               if (parts.length >= 4 && _isHost && _currentScreen == AppScreen.chat) {
-                if (_blockedIps.contains(parts[1])) {
-                   final rej = await encryptText(plaintext: "SYNQ_OTP_ACK|$_myIp|BLOCKED"); 
-                   await sendPing(ip: parts[1], port: 4444, payload: rej);
-                   return;
+                final joinerIp = parts[1];
+                final submittedOtp = parts[2];
+                final joinerName = parts[3];
+                final hostReplyIp = (parts.length >= 5 && parts[4].isNotEmpty) ? parts[4] : _myIp;
+                final joinerPlatform = (parts.length >= 6 && parts[5].isNotEmpty) ? parts[5] : 'unknown';
+
+                if (_blockedIps.contains(joinerIp)) {
+                  final rej = await encryptText(plaintext: "SYNQ_OTP_ACK|$hostReplyIp|BLOCKED");
+                  await sendPing(ip: joinerIp, port: 4444, payload: rej);
+                  continue;
                 }
-                
-                if (parts[2] == _sessionOtp) {
-                  if (_peers.length < 4 && !_peers.containsKey(parts[1])) {
+
+                if (_sessionOtp.isNotEmpty && submittedOtp == _sessionOtp) {
+                  if (_peers.containsKey(joinerIp)) {
+                    final existingPeer = _peers[joinerIp]!;
+                    final existingIndex = userColors.indexOf(existingPeer.color);
+                    final colorIdx = existingIndex >= 0 ? existingIndex : 1;
+                    setState(() {
+                      existingPeer.name = joinerName;
+                      existingPeer.platform = joinerPlatform;
+                      existingPeer.lastHeartbeat = DateTime.now();
+                    });
+                    final ack = await encryptText(plaintext: "SYNQ_OTP_ACK|$hostReplyIp|SUCCESS|$_sessionName|$_myDeviceName|$colorIdx|$_sessionSecondsRemaining|$_myPlatform|$joinerIp");
+                    await sendPing(ip: joinerIp, port: 4444, payload: ack);
+                    await _broadcastPeerList();
+                  } else if (_peers.length < 4) {
                     int newIndex = _peers.length + 1;
-                    Color assigned = userColors[newIndex];
-                    String joinerName = parts[3];
-                    
-                    setState(() { _peers[parts[1]] = Peer(ip: parts[1], name: joinerName, color: assigned, lastHeartbeat: DateTime.now()); });
-                    
-                    final ack = await encryptText(plaintext: "SYNQ_OTP_ACK|$_myIp|SUCCESS|$_sessionName|$_myDeviceName|$newIndex|$_sessionSecondsRemaining"); 
-                    await sendPing(ip: parts[1], port: 4444, payload: ack);
+                    Color assigned = userColors[newIndex % userColors.length];
+
+                    setState(() {
+                      _peers[joinerIp] = Peer(
+                        ip: joinerIp,
+                        name: joinerName,
+                        color: assigned,
+                        lastHeartbeat: DateTime.now(),
+                        platform: joinerPlatform,
+                        isHost: false,
+                      );
+                    });
+
+                    final ack = await encryptText(plaintext: "SYNQ_OTP_ACK|$hostReplyIp|SUCCESS|$_sessionName|$_myDeviceName|$newIndex|$_sessionSecondsRemaining|$_myPlatform|$joinerIp");
+                    await sendPing(ip: joinerIp, port: 4444, payload: ack);
+                    await _broadcastPeerList();
                     _addSystemMessage("$joinerName joined the session.");
+                  } else {
+                    final rej = await encryptText(plaintext: "SYNQ_OTP_ACK|$hostReplyIp|FULL");
+                    await sendPing(ip: joinerIp, port: 4444, payload: rej);
                   }
-                } else { 
-                  final rej = await encryptText(plaintext: "SYNQ_OTP_ACK|$_myIp|FAIL"); 
-                  await sendPing(ip: parts[1], port: 4444, payload: rej); 
+                } else {
+                  final rej = await encryptText(plaintext: "SYNQ_OTP_ACK|$hostReplyIp|FAIL");
+                  await sendPing(ip: joinerIp, port: 4444, payload: rej);
                 }
               }
             } else if (parts[0] == "SYNQ_OTP_ACK") {
-              if (_currentScreen == AppScreen.joinSetup) {
+              if (_currentScreen == AppScreen.joinSetup && parts.length >= 3) {
                 if (parts[2] == "SUCCESS" && parts.length >= 7) {
-                  scaffoldMessengerKey.currentState?.hideCurrentSnackBar(); 
-                  _sessionName = parts[3]; 
+                  scaffoldMessengerKey.currentState?.hideCurrentSnackBar();
+                  _sessionName = parts[3];
                   _hostName = parts[4];
+                  _hostIp = parts[1];
                   int assignedColorIndex = int.tryParse(parts[5]) ?? 1;
                   int syncedTime = int.tryParse(parts[6]) ?? 3600;
-                  
-                  setState(() { 
-                    _peers[parts[1]] = Peer(ip: parts[1], name: _hostName, color: userColors[0], lastHeartbeat: DateTime.now()); 
-                    _myColor = userColors[assignedColorIndex]; 
+                  final hostPlatform = (parts.length >= 8 && parts[7].isNotEmpty) ? parts[7] : 'unknown';
+                  if (parts.length >= 9 && parts[8].isNotEmpty && parts[8] != "127.0.0.1") {
+                    _myIp = parts[8];
+                  }
+
+                  setState(() {
+                    _peers[parts[1]] = Peer(
+                      ip: parts[1],
+                      name: _hostName,
+                      color: userColors[0],
+                      lastHeartbeat: DateTime.now(),
+                      platform: hostPlatform,
+                      isHost: true,
+                    );
+                    _myColor = userColors[assignedColorIndex % userColors.length];
+                    _sessionOtp = _pendingJoinOtp;
                     _sessionSecondsRemaining = syncedTime;
-                    _currentScreen = AppScreen.chat; 
+                    _currentScreen = AppScreen.chat;
                     _isJoining = false;
+                    _joinRejectReason = null;
                   });
-                  
-                  _startTimers(); 
+
+                  _startTimers();
                   _showInitialDialogs();
                   Future.delayed(const Duration(milliseconds: 500), _checkClipboardForDraft);
                 } else if (parts[2] == "BLOCKED") {
-                  _showMinimalAlert("🚫 You have been blocked by the host.");
-                  setState(() => _isJoining = false);
+                  setState(() {
+                    _joinRejectReason = "🚫 You have been blocked by the host.";
+                    _isJoining = false;
+                  });
+                } else if (parts[2] == "FULL") {
+                  setState(() {
+                    _joinRejectReason = "❌ Session is full (max 5 devices).";
+                    _isJoining = false;
+                  });
+                } else if (parts[2] == "FAIL") {
+                  setState(() {
+                    _joinRejectReason = "❌ Invalid OTP. Please check the code and try again.";
+                  });
                 }
               }
             } else if (parts[0] == "CMD") {
@@ -1389,11 +2227,57 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
                  if (_peers.containsKey(senderIp)) {
                     _addSystemMessage("${_peers[senderIp]!.name} left the session.");
                     setState(() { _peers.remove(senderIp); });
+                    await _broadcastPeerList();
                  }
+              } else if (parts[1] == "PEER_LIST" && !_isHost && parts.length >= 3) {
+                final rawList = parts.sublist(2).join("|");
+                final items = rawList.split(";");
+                final Set<String> activeIps = {};
+                setState(() {
+                  for (final item in items) {
+                    final fields = item.split("~");
+                    if (fields.length < 5) continue;
+                    final ip = fields[0];
+                    final name = fields[1];
+                    final colorIdx = int.tryParse(fields[2]) ?? 1;
+                    final platform = fields[3];
+                    final isPeerHost = fields[4] == "1";
+                    if (ip.isEmpty || ip == _myIp) continue;
+                    activeIps.add(ip);
+                    if (isPeerHost) _hostIp = ip;
+                    if (_peers.containsKey(ip)) {
+                      _peers[ip]!.name = name;
+                      _peers[ip]!.platform = platform;
+                      _peers[ip]!.isHost = isPeerHost;
+                      _peers[ip]!.lastHeartbeat = DateTime.now();
+                    } else {
+                      _peers[ip] = Peer(
+                        ip: ip,
+                        name: name,
+                        color: userColors[colorIdx % userColors.length],
+                        lastHeartbeat: DateTime.now(),
+                        platform: platform,
+                        isHost: isPeerHost,
+                      );
+                    }
+                  }
+                  _peers.removeWhere((ip, peer) => !activeIps.contains(ip) && ip != _hostIp);
+                  if (_selectedTrackpadPeerIp != null && !_peers.containsKey(_selectedTrackpadPeerIp)) {
+                    _selectedTrackpadPeerIp = null;
+                  }
+                });
               } else if (parts[1] == "PING") {
                 if (parts.length >= 4) {
                    String senderIp = parts[2];
-                   if (_peers.containsKey(senderIp)) { setState(() { _peers[senderIp]!.name = parts[3]; _peers[senderIp]!.lastHeartbeat = DateTime.now(); }); }
+                   if (_peers.containsKey(senderIp)) {
+                     setState(() {
+                       _peers[senderIp]!.name = parts[3];
+                       if (parts.length >= 5 && parts[4].isNotEmpty) {
+                         _peers[senderIp]!.platform = parts[4];
+                       }
+                       _peers[senderIp]!.lastHeartbeat = DateTime.now();
+                     });
+                   }
                 }
               } else if (parts[1] == "EXTEND" && parts.length >= 4) {
                 int addedTime = int.tryParse(parts[3]) ?? 600;
@@ -1459,7 +2343,7 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
             String actualFileName = fileName.contains("/") ? fileName.substring(fileName.lastIndexOf("/") + 1) : fileName;
             String subFolderString = fileName.contains("/") ? "/${fileName.substring(0, fileName.lastIndexOf("/"))}" : "";
 
-            String senderN = "Peer";
+            String senderN = "Person";
             Color senderC = Colors.white;
             if (_peers.length == 1) {
               senderN = _peers.values.first.name;
@@ -1529,23 +2413,37 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
 
     _heartbeatTimer?.cancel();
     _heartbeatTimer = Timer.periodic(const Duration(seconds: 5), (timer) async {
-      final payload = await encryptText(plaintext: "CMD|PING|$_myIp|$_myDeviceName");
+      final payload = await encryptText(plaintext: "CMD|PING|$_myIp|$_myDeviceName|$_myPlatform");
       List<String> deadPeers = [];
       for (var entry in _peers.entries) {
-        if (DateTime.now().difference(entry.value.lastHeartbeat).inSeconds > 40) { deadPeers.add(entry.key); } 
+        if (DateTime.now().difference(entry.value.lastHeartbeat).inSeconds > 40) { deadPeers.add(entry.key); }
         else { await sendPing(ip: entry.key, port: 4444, payload: payload); }
       }
       if (deadPeers.isNotEmpty) {
-        setState(() { 
-          for (var ip in deadPeers) { 
-            if (!_isHost) {
-              _gracefulDisconnect("Host went out of range. Disconnected.");
-              return;
+        bool shouldDisconnect = false;
+        setState(() {
+          for (var ip in deadPeers) {
+            final peer = _peers[ip];
+            if (!_isHost && (ip == _hostIp || (peer?.isHost ?? false))) {
+              shouldDisconnect = true;
+              break;
             }
-            _addSystemMessage("${_peers[ip]!.name} is out of range."); 
-            _peers.remove(ip); 
-          } 
+            if (peer != null) {
+              _addSystemMessage("${peer.name} is out of range.");
+            }
+            _peers.remove(ip);
+            if (_selectedTrackpadPeerIp == ip) {
+              _selectedTrackpadPeerIp = null;
+            }
+          }
         });
+        if (shouldDisconnect) {
+          _gracefulDisconnect("Host went out of range. Disconnected.");
+          return;
+        }
+        if (_isHost) {
+          await _broadcastPeerList();
+        }
       }
     });
   }
@@ -1665,7 +2563,23 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
                     BouncyCard(
                       onTap: () {
                         _closeAllDialogs();
-                        setState(() { _peers.clear(); _messages.clear(); _blockedIps.clear(); _currentScreen = AppScreen.entry; });
+                        setState(() {
+                          _peers.clear();
+                          _messages.clear();
+                          _blockedIps.clear();
+                          _selectedRecipients.clear();
+                          _sessionOtp = "";
+                          _sessionName = "";
+                          _hostName = "";
+                          _hostIp = "";
+                          _isHost = false;
+                          _isJoining = false;
+                          _isTrackpadMode = false;
+                          _selectedTrackpadPeerIp = null;
+                          _pendingJoinOtp = "";
+                          _joinRejectReason = null;
+                          _currentScreen = AppScreen.entry;
+                        });
                       },
                       child: Container(
                         width: double.infinity, padding: const EdgeInsets.symmetric(vertical: 16),
@@ -1686,23 +2600,162 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
     );
   }
 
-  Future<void> _startAutoDiscovery() async {
-    final info = NetworkInfo(); 
-    String? resolvedIp = await info.getWifiIP();
-    if (resolvedIp == null || resolvedIp == "127.0.0.1") {
-      for (var interface in await NetworkInterface.list()) {
-        for (var addr in interface.addresses) {
-          if (addr.type == InternetAddressType.IPv4 && !addr.isLoopback && (addr.address.startsWith("192.") || addr.address.startsWith("10.") || addr.address.startsWith("172."))) {
-             resolvedIp = addr.address; break;
-          }
-        }
-        if (resolvedIp != null && resolvedIp != "127.0.0.1") { break; }
+  bool _isPrivateLanIp(String ip) {
+    if (ip == "127.0.0.1" || ip.startsWith("169.254.")) return false;
+    if (ip.startsWith("192.168.") || ip.startsWith("10.")) return true;
+    if (ip.startsWith("172.")) {
+      final parts = ip.split('.');
+      if (parts.length == 4) {
+        final second = int.tryParse(parts[1]) ?? -1;
+        return second >= 16 && second <= 31;
       }
     }
-    if (resolvedIp != null && resolvedIp != "127.0.0.1") { _myIp = resolvedIp; }
+    return false;
+  }
+
+  bool _isVirtualInterface(String name) {
+    final lower = name.toLowerCase();
+    return lower.contains('vethernet') ||
+        lower.contains('wsl') ||
+        lower.contains('hyper-v') ||
+        lower.contains('virtualbox') ||
+        lower.contains('vbox') ||
+        lower.contains('vmware') ||
+        lower.contains('docker') ||
+        lower.contains('podman') ||
+        lower.contains('tailscale') ||
+        lower.contains('zerotier') ||
+        lower.contains('hamachi') ||
+        lower.contains('npcap') ||
+        lower.contains('loopback') ||
+        lower.contains('bluetooth') ||
+        lower.contains('rmnet') ||
+        lower.contains('ccmni') ||
+        lower.contains('pdp') ||
+        lower.contains('wwan') ||
+        lower.contains('clat') ||
+        lower.startsWith('tun') ||
+        lower.startsWith('tap') ||
+        lower.startsWith('utun') ||
+        lower.startsWith('wg');
+  }
+
+  bool _isHotspotOrWifiInterface(String name) {
+    final lower = name.toLowerCase();
+    return lower.contains('ap') ||
+        lower.contains('swlan') ||
+        lower.contains('softap') ||
+        lower.contains('wlan') ||
+        lower.contains('wi-fi') ||
+        lower.contains('wifi') ||
+        lower.contains('rndis') ||
+        lower.contains('local area connection');
+  }
+
+  Future<List<String>> _getLocalLanIps() async {
+    final List<String> candidates = [];
+    String? wifiIp;
+    try {
+      wifiIp = await NetworkInfo().getWifiIP();
+    } catch (e) {
+      debugPrint("getWifiIP error: $e");
+    }
+
+    final List<String> hotspotWifiIps = [];
+    final List<String> otherPhysicalIps = [];
+    final List<String> virtualIps = [];
+
+    try {
+      final interfaces = await NetworkInterface.list(
+        type: InternetAddressType.IPv4,
+        includeLoopback: false,
+      );
+      for (final iface in interfaces) {
+        final isVirt = _isVirtualInterface(iface.name);
+        final isHotspotOrWifi = !isVirt && _isHotspotOrWifiInterface(iface.name);
+        for (final addr in iface.addresses) {
+          final ip = addr.address;
+          if (!_isPrivateLanIp(ip)) continue;
+          if (isVirt) {
+            if (!virtualIps.contains(ip)) virtualIps.add(ip);
+          } else if (isHotspotOrWifi) {
+            if (!hotspotWifiIps.contains(ip)) hotspotWifiIps.add(ip);
+          } else {
+            if (!otherPhysicalIps.contains(ip)) otherPhysicalIps.add(ip);
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint("NetworkInterface.list error: $e");
+    }
+
+    // Prefer 192.168.* over 10.* / 172.* so hotspot/LAN IPs rank ahead of carrier/VPN IPs
+    int ipPriority(String ip) => ip.startsWith('192.168.') ? 0 : (ip.startsWith('172.') ? 1 : 2);
+    hotspotWifiIps.sort((a, b) => ipPriority(a).compareTo(ipPriority(b)));
+    otherPhysicalIps.sort((a, b) => ipPriority(a).compareTo(ipPriority(b)));
+
+    if (wifiIp != null && _isPrivateLanIp(wifiIp) && !virtualIps.contains(wifiIp)) {
+      candidates.add(wifiIp);
+    }
+    for (final ip in hotspotWifiIps) {
+      if (!candidates.contains(ip)) candidates.add(ip);
+    }
+    for (final ip in otherPhysicalIps) {
+      if (!candidates.contains(ip)) candidates.add(ip);
+    }
+    if (candidates.isEmpty) {
+      if (wifiIp != null && wifiIp != "127.0.0.1" && !candidates.contains(wifiIp)) {
+        candidates.add(wifiIp);
+      }
+      for (final ip in virtualIps) {
+        if (!candidates.contains(ip)) candidates.add(ip);
+      }
+    }
+    return candidates;
+  }
+
+  Future<List<String>> _getArpPeerIps() async {
+    final List<String> arpIps = [];
+    if (!Platform.isAndroid && !Platform.isLinux) return arpIps;
+    try {
+      final arpFile = File('/proc/net/arp');
+      if (await arpFile.exists()) {
+        final lines = await arpFile.readAsLines();
+        for (final line in lines.skip(1)) {
+          final cols = line.trim().split(RegExp(r'\s+'));
+          if (cols.length >= 6) {
+            final ip = cols[0];
+            final flags = cols[2];
+            if (flags != '0x0' && _isPrivateLanIp(ip) && !arpIps.contains(ip)) {
+              arpIps.add(ip);
+            }
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint("ARP read error: $e");
+    }
+    return arpIps;
+  }
+
+  Future<String?> _resolveBestLocalIp() async {
+    final ips = await _getLocalLanIps();
+    return ips.isNotEmpty ? ips.first : null;
+  }
+
+  Future<void> _startAutoDiscovery() async {
+    final resolvedIp = await _resolveBestLocalIp();
+    if (resolvedIp != null) {
+      _myIp = resolvedIp;
+    }
 
     Timer.periodic(const Duration(seconds: 10), (timer) async {
-      if (_isScanning || _currentScreen == AppScreen.chat || _myIp.isEmpty) { return; }
+      if (_isScanning || _currentScreen == AppScreen.chat) { return; }
+      if (_myIp.isEmpty) {
+        final ip = await _resolveBestLocalIp();
+        if (ip != null) _myIp = ip;
+      }
+      if (_myIp.isEmpty) { return; }
       _isScanning = true;
       String subnet = _myIp.substring(0, _myIp.lastIndexOf('.') + 1);
       
@@ -1722,7 +2775,7 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
 
   void _submitJoinAction() {
     String enteredOtp = _joinPinCtrl.text.trim();
-    if (enteredOtp.length == 6) {
+    if (RegExp(r'^\d{6}$').hasMatch(enteredOtp)) {
       FocusScope.of(context).unfocus();
       _attemptJoinWithOtp(enteredOtp);
     } else {
@@ -1746,82 +2799,155 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
     // Navigate to QR scanner page
     if (!mounted) return;
 
-    final result = await Navigator.push(
+    await Navigator.push(
       context,
       MaterialPageRoute(
         builder: (context) => _QrScannerScreen(
-          onScan: (String otp) {
+          onScan: (String otp, String? ip, int port) {
             _joinPinCtrl.text = otp;
             Navigator.pop(context);
-            _submitJoinAction();
+            _attemptJoinWithOtp(otp, targetHostIp: ip, targetPort: port);
           },
         ),
       ),
     );
   }
 
-  Future<void> _attemptJoinWithOtp(String otp) async {
-    setState(() => _isJoining = true);
-    _showMinimalAlert("🔍 Scanning network for session...");
-    
-    final info = NetworkInfo(); 
-    String? resolvedIp = await info.getWifiIP();
-    if (resolvedIp == null || resolvedIp == "127.0.0.1") {
-      for (var interface in await NetworkInterface.list()) {
-        for (var addr in interface.addresses) {
-          if (addr.type == InternetAddressType.IPv4 && !addr.isLoopback && (addr.address.startsWith("192.") || addr.address.startsWith("10.") || addr.address.startsWith("172."))) {
-             resolvedIp = addr.address; break;
-          }
-        }
-        if (resolvedIp != null && resolvedIp != "127.0.0.1") { break; }
-      }
-    }
-    
-    if (resolvedIp == null || resolvedIp == "127.0.0.1") {
-      _showMinimalAlert("❌ No Wi-Fi connection detected.");
-      setState(() => _isJoining = false);
+  Future<void> _attemptJoinWithOtp(String otp, {String? targetHostIp, int targetPort = 4444}) async {
+    if (_isJoining) return;
+    setState(() {
+      _isJoining = true;
+      _pendingJoinOtp = otp;
+      _joinRejectReason = null;
+    });
+    _showMinimalAlert(targetHostIp != null && targetHostIp.isNotEmpty
+        ? "🔗 Connecting to host..."
+        : "🔍 Scanning network for session...");
+
+    final localIps = await _getLocalLanIps();
+    final arpIps = await _getArpPeerIps();
+    if (localIps.isEmpty && (targetHostIp == null || targetHostIp.isEmpty) && arpIps.isEmpty) {
+      _showMinimalAlert("❌ No Wi-Fi, Hotspot, or LAN connection detected.");
+      if (mounted) setState(() => _isJoining = false);
       return;
     }
-    
-    _myIp = resolvedIp; 
-    String subnet = _myIp.substring(0, _myIp.lastIndexOf('.') + 1);
-    
-    final payload = await encryptText(plaintext: "SYNQ_OTP|$_myIp|$otp|$_myDeviceName");
-    
-    for (int i = 1; i <= 254; i += 20) {
-      if (_currentScreen != AppScreen.joinSetup) { return; }
-      List<Future> batch = [];
-      for (int j = i; j < i + 20 && j <= 254; j++) {
-        String targetIp = "$subnet$j"; 
-        if (targetIp == _myIp) { continue; }
-        batch.add(
-          Socket.connect(targetIp, 4444, timeout: const Duration(milliseconds: 150)).then((socket) {
+
+    String pickLocalIpForTarget(String targetIp) {
+      if (localIps.isEmpty) return "";
+      final idx = targetIp.lastIndexOf('.');
+      if (idx > 0) {
+        final targetSubnet = targetIp.substring(0, idx + 1);
+        for (final ip in localIps) {
+          if (ip.startsWith(targetSubnet)) return ip;
+        }
+      }
+      return localIps.first;
+    }
+
+    if (localIps.isNotEmpty) {
+      _myIp = localIps.first;
+    }
+
+    // Fast path 1: if QR code provided host IP & port, connect directly first
+    if (targetHostIp != null && targetHostIp.isNotEmpty) {
+      final matchingLocalIp = pickLocalIpForTarget(targetHostIp);
+      if (matchingLocalIp.isNotEmpty) _myIp = matchingLocalIp;
+      final directPayload = await encryptText(plaintext: "SYNQ_OTP|$matchingLocalIp|$otp|$_myDeviceName|$targetHostIp|$_myPlatform");
+      final directResult = await sendPing(ip: targetHostIp, port: targetPort, payload: directPayload);
+      if (directResult == "Success") {
+        int directWait = 0;
+        while (_currentScreen == AppScreen.joinSetup && _joinRejectReason == null && directWait < 25) {
+          await Future.delayed(const Duration(milliseconds: 100));
+          directWait++;
+        }
+        if (!mounted || _currentScreen != AppScreen.joinSetup) return;
+        if (_joinRejectReason != null) {
+          _showMinimalAlert(_joinRejectReason!);
+          setState(() => _isJoining = false);
+          return;
+        }
+      }
+    }
+
+    // Fast path 2: probe any ARP-cached hotspot/LAN peers immediately
+    if (arpIps.isNotEmpty) {
+      final List<Future> arpBatch = [];
+      for (final arpIp in arpIps) {
+        if (arpIp == targetHostIp || localIps.contains(arpIp)) continue;
+        final matchingLocalIp = pickLocalIpForTarget(arpIp);
+        arpBatch.add(
+          Socket.connect(arpIp, 4444, timeout: const Duration(milliseconds: 400)).then((socket) async {
             socket.destroy();
-            sendPing(ip: targetIp, port: 4444, payload: payload);
-          }).catchError((e) { debugPrint("Join scan timeout: $e"); })
+            if (_currentScreen != AppScreen.joinSetup) return;
+            if (matchingLocalIp.isNotEmpty) _myIp = matchingLocalIp;
+            final arpPayload = await encryptText(plaintext: "SYNQ_OTP|$matchingLocalIp|$otp|$_myDeviceName|$arpIp|$_myPlatform");
+            await sendPing(ip: arpIp, port: 4444, payload: arpPayload);
+          }).catchError((_) {}),
         );
       }
-      await Future.wait(batch);
-      await Future.delayed(const Duration(milliseconds: 10));
+      await Future.wait(arpBatch);
+      if (!mounted || _currentScreen != AppScreen.joinSetup) return;
     }
-    
-    int waitLoops = 0;
-    while (_currentScreen == AppScreen.joinSetup && waitLoops < 20) {
-       await Future.delayed(const Duration(milliseconds: 200));
-       waitLoops++;
-    }
-    
-    if (mounted && _currentScreen == AppScreen.joinSetup) {
-       _showMinimalAlert("❌ No session found with that OTP.");
-       setState(() => _isJoining = false);
-    }
-  }
 
-  int _getFilterIndex() {
-    if (_currentFilter == MsgType.text) { return 1; }
-    if (_currentFilter == MsgType.file) { return 2; }
-    if (_currentFilter == MsgType.code) { return 3; }
-    return 0;
+    // Fallback or manual OTP path: scan candidate local subnets (plus common hotspot subnets if needed)
+    final Map<String, String> subnetToLocalIp = {};
+    for (final ip in localIps) {
+      final dot = ip.lastIndexOf('.');
+      if (dot > 0) {
+        final subnet = ip.substring(0, dot + 1);
+        subnetToLocalIp.putIfAbsent(subnet, () => ip);
+      }
+    }
+    for (final arpIp in arpIps) {
+      final dot = arpIp.lastIndexOf('.');
+      if (dot > 0) {
+        final subnet = arpIp.substring(0, dot + 1);
+        subnetToLocalIp.putIfAbsent(subnet, () => pickLocalIpForTarget(arpIp));
+      }
+    }
+    if (subnetToLocalIp.isEmpty) {
+      subnetToLocalIp['192.168.43.'] = '';
+      subnetToLocalIp['192.168.137.'] = '';
+    }
+
+    for (final entry in subnetToLocalIp.entries) {
+      final subnet = entry.key;
+      final localIpForSubnet = entry.value;
+
+      for (int i = 1; i <= 254; i += 32) {
+        if (!mounted || _currentScreen != AppScreen.joinSetup) { return; }
+        if (_joinRejectReason != null) { break; }
+        List<Future> batch = [];
+        for (int j = i; j < i + 32 && j <= 254; j++) {
+          String targetIp = "$subnet$j";
+          if (targetIp == localIpForSubnet) { continue; }
+          batch.add(
+            Socket.connect(targetIp, 4444, timeout: const Duration(milliseconds: 350)).then((socket) async {
+              socket.destroy();
+              if (_currentScreen != AppScreen.joinSetup) return;
+              if (localIpForSubnet.isNotEmpty) _myIp = localIpForSubnet;
+              final targetedPayload = await encryptText(plaintext: "SYNQ_OTP|$localIpForSubnet|$otp|$_myDeviceName|$targetIp|$_myPlatform");
+              await sendPing(ip: targetIp, port: 4444, payload: targetedPayload);
+            }).catchError((_) {})
+          );
+        }
+        await Future.wait(batch);
+        await Future.delayed(const Duration(milliseconds: 10));
+        if (_currentScreen != AppScreen.joinSetup || _joinRejectReason != null) { break; }
+      }
+      if (_currentScreen != AppScreen.joinSetup || _joinRejectReason != null) { break; }
+    }
+
+    int waitLoops = 0;
+    while (_currentScreen == AppScreen.joinSetup && _joinRejectReason == null && waitLoops < 24) {
+      await Future.delayed(const Duration(milliseconds: 100));
+      waitLoops++;
+    }
+
+    if (mounted && _currentScreen == AppScreen.joinSetup) {
+      _showMinimalAlert(_joinRejectReason ?? "❌ No session found with that OTP.");
+      setState(() => _isJoining = false);
+    }
   }
 
   Widget _buildChatBubble(SynqMsg msg) {
@@ -1953,7 +3079,7 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
 
   void _showRecipientSelector() {
     if (_peers.isEmpty) {
-      _showMinimalAlert("⚠️ No connected peers");
+      _showMinimalAlert("⚠️ No active people");
       return;
     }
 
@@ -2032,6 +3158,339 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Future<void> _flushTrackpadMotion() async {
+    final target = _activeTrackpadPeer;
+    if (target == null || _trackpadSending) return;
+
+    final int dx = _trackpadAccumX.round().clamp(-127, 127);
+    final int dy = _trackpadAccumY.round().clamp(-127, 127);
+    if (dx == 0 && dy == 0) return;
+
+    _trackpadAccumX -= dx;
+    _trackpadAccumY -= dy;
+    _trackpadSending = true;
+
+    try {
+      await trackpadMotion(ip: target.ip, port: 4444, dx: dx, dy: dy);
+    } finally {
+      _trackpadSending = false;
+      if (_isTrackpadMode && (_trackpadAccumX.abs() >= 1.0 || _trackpadAccumY.abs() >= 1.0)) {
+        _flushTrackpadMotion();
+      }
+    }
+  }
+
+  Future<void> _flushTrackpadScroll() async {
+    final target = _activeTrackpadPeer;
+    if (target == null || _trackpadScrollSending) return;
+
+    final int sx = (_scrollAccumX / 3.0).round().clamp(-127, 127);
+    final int sy = (_scrollAccumY / 3.0).round().clamp(-127, 127);
+    if (sx == 0 && sy == 0) return;
+
+    _scrollAccumX -= sx * 3.0;
+    _scrollAccumY -= sy * 3.0;
+    _trackpadScrollSending = true;
+
+    try {
+      await trackpadClick(ip: target.ip, port: 4444, x: sx, y: sy, button: 10);
+    } finally {
+      _trackpadScrollSending = false;
+    }
+  }
+
+  Future<void> _sendTrackpadClick(int x, int y, int button) async {
+    final target = _activeTrackpadPeer;
+    if (target == null) return;
+    await trackpadClick(ip: target.ip, port: 4444, x: x, y: y, button: button);
+  }
+
+  Widget _buildTrackpadOverlay() {
+    if (!_isTrackpadMode) return const SizedBox.shrink();
+    final activeTarget = _activeTrackpadPeer;
+    final targetList = _trackpadTargetPeers;
+
+    return Container(
+      color: _bg.withValues(alpha: 0.90),
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: _StaticWallpaper(isDark: _isDarkMode, isChat: true),
+          ),
+          // Full-area touch surface
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onScaleStart: (_) {
+                _trackpadAccumX = 0.0;
+                _trackpadAccumY = 0.0;
+                _scrollAccumX = 0.0;
+                _scrollAccumY = 0.0;
+              },
+              onScaleUpdate: (details) {
+                final delta = details.focalPointDelta;
+                if (details.pointerCount >= 2) {
+                  _scrollAccumX += delta.dx;
+                  _scrollAccumY += delta.dy;
+                  _flushTrackpadScroll();
+                } else {
+                  final accel = 1.0 + (delta.distance * 0.03).clamp(0.0, 1.5);
+                  final gain = _trackpadSensitivity * accel;
+                  _trackpadAccumX += delta.dx * gain;
+                  _trackpadAccumY += delta.dy * gain;
+                  _flushTrackpadMotion();
+                }
+              },
+              onTap: () {
+                HapticFeedback.selectionClick();
+                if (_trackpadDragLocked) {
+                  setState(() => _trackpadDragLocked = false);
+                  _sendTrackpadClick(0, 0, 12);
+                } else {
+                  _sendTrackpadClick(0, 0, 1);
+                }
+              },
+              onDoubleTap: () {
+                HapticFeedback.lightImpact();
+                _sendTrackpadClick(0, 0, 1);
+                Future.delayed(const Duration(milliseconds: 55), () {
+                  _sendTrackpadClick(0, 0, 1);
+                });
+              },
+              onLongPress: () {
+                HapticFeedback.mediumImpact();
+                _sendTrackpadClick(0, 0, 2);
+              },
+              child: Container(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      (activeTarget?.color ?? _myColor).withValues(alpha: 0.08),
+                      (activeTarget?.color ?? _myColor).withValues(alpha: 0.02),
+                    ],
+                  ),
+                  border: Border.all(color: (activeTarget?.color ?? _myColor).withValues(alpha: 0.25), width: 1.0),
+                ),
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.touch_app_rounded,
+                        size: 68,
+                        color: (activeTarget?.color ?? _myColor).withValues(alpha: 0.28),
+                      ),
+                      const SizedBox(height: 14),
+                      Text(
+                        activeTarget == null ? "No Connected PC" : "Controlling ${activeTarget.name}",
+                        style: TextStyle(
+                          color: activeTarget?.color ?? _myColor,
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 28),
+                        child: Text(
+                          activeTarget == null
+                              ? "Connect to a desktop PC or laptop to control its cursor"
+                              : "1-finger drag: move • Tap: click • 2-finger drag: scroll • Long press: right click",
+                          style: TextStyle(color: _text2, fontSize: 12),
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+
+          // Top bar: Sensitivity + Target PC Selector + Close
+          Positioned(
+            top: 12,
+            left: 16,
+            right: 16,
+            child: SafeArea(
+              child: Row(
+                children: [
+                  BouncyCard(
+                    onTap: () {
+                      setState(() {
+                        if (_trackpadSensitivity < 1.5) {
+                          _trackpadSensitivity = 1.8;
+                        } else if (_trackpadSensitivity < 2.2) {
+                          _trackpadSensitivity = 2.6;
+                        } else {
+                          _trackpadSensitivity = 1.0;
+                        }
+                      });
+                    },
+                    child: liquidGlassMorphism(
+                      radius: 20,
+                      opacity: 0.2,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        child: Text(
+                          "${_trackpadSensitivity.toStringAsFixed(1)}x",
+                          style: TextStyle(color: _text1, fontSize: 12, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Center(
+                      child: BouncyCard(
+                        onTap: () {
+                          if (targetList.isNotEmpty) {
+                            _showTrackpadDevicePicker(enableAfterPick: false);
+                          }
+                        },
+                        child: liquidGlassMorphism(
+                          radius: 20,
+                          opacity: 0.22,
+                          glowColor: activeTarget?.color,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.laptop_mac_rounded, size: 15, color: activeTarget?.color ?? _text2),
+                                const SizedBox(width: 6),
+                                Flexible(
+                                  child: Text(
+                                    activeTarget?.name ?? "No Target",
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(color: _text1, fontSize: 12, fontWeight: FontWeight.w800),
+                                  ),
+                                ),
+                                if (targetList.length > 1) ...[
+                                  const SizedBox(width: 4),
+                                  Icon(Icons.keyboard_arrow_down_rounded, size: 16, color: _text2),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  BouncyCard(
+                    onTap: _toggleTrackpadMode,
+                    child: liquidGlassMorphism(
+                      radius: 24,
+                      opacity: 0.2,
+                      child: Padding(
+                        padding: const EdgeInsets.all(10),
+                        child: Icon(Icons.close_rounded, color: _text1, size: 22),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          // Bottom mouse buttons: Left, Drag Lock, Right, Exit
+          Positioned(
+            bottom: 20,
+            left: 16,
+            right: 16,
+            child: SafeArea(
+              top: false,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: BouncyCard(
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            _sendTrackpadClick(0, 0, 1);
+                          },
+                          child: liquidGlassMorphism(
+                            radius: 18,
+                            opacity: 0.18,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 16),
+                              child: Text("Left Click", textAlign: TextAlign.center, style: TextStyle(color: _text1, fontSize: 13, fontWeight: FontWeight.w800)),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      BouncyCard(
+                        onTap: () {
+                          HapticFeedback.lightImpact();
+                          setState(() => _trackpadDragLocked = !_trackpadDragLocked);
+                          _sendTrackpadClick(0, 0, _trackpadDragLocked ? 11 : 12);
+                        },
+                        child: liquidGlassMorphism(
+                          radius: 18,
+                          opacity: _trackpadDragLocked ? 0.35 : 0.18,
+                          glowColor: _trackpadDragLocked ? _myColor : null,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
+                            child: Text(
+                              _trackpadDragLocked ? "Dragging" : "Drag",
+                              style: TextStyle(color: _trackpadDragLocked ? _myColor : _text1, fontSize: 13, fontWeight: FontWeight.w800),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: BouncyCard(
+                          onTap: () {
+                            HapticFeedback.mediumImpact();
+                            _sendTrackpadClick(0, 0, 2);
+                          },
+                          child: liquidGlassMorphism(
+                            radius: 18,
+                            opacity: 0.18,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 16),
+                              child: Text("Right Click", textAlign: TextAlign.center, style: TextStyle(color: _text1, fontSize: 13, fontWeight: FontWeight.w800)),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  BouncyCard(
+                    onTap: _toggleTrackpadMode,
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      decoration: BoxDecoration(
+                        color: Colors.redAccent.withValues(alpha: 0.2),
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(color: Colors.redAccent.withValues(alpha: 0.5)),
+                      ),
+                      child: const Text(
+                        "Exit Trackpad Mode",
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: Colors.redAccent, fontSize: 13, fontWeight: FontWeight.w900),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -2140,16 +3599,34 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
       children: List.generate(6, (index) {
         bool hasText = _joinPinCtrl.text.length > index;
         bool isActive = _joinPinCtrl.text.length == index;
-        return Container(
-          margin: const EdgeInsets.symmetric(horizontal: 6),
-          width: 45, height: 55,
+        return AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          margin: const EdgeInsets.symmetric(horizontal: 5),
+          width: 44,
+          height: 54,
           decoration: BoxDecoration(
-            color: isActive ? userColors[1].withValues(alpha: 0.2) : _panel.withValues(alpha: 0.5),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: hasText ? userColors[1] : (isActive ? userColors[1].withValues(alpha: 0.5) : (_isDarkMode ? Colors.white : Colors.black).withValues(alpha: 0.1)), width: 1.5),
+            color: (hasText || isActive)
+                ? userColors[1].withValues(alpha: 0.16)
+                : (_isDarkMode ? Colors.white : Colors.black).withValues(alpha: 0.05),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: hasText
+                  ? userColors[1]
+                  : (isActive
+                      ? userColors[1].withValues(alpha: 0.65)
+                      : (_isDarkMode ? Colors.white : Colors.black).withValues(alpha: 0.12)),
+              width: (hasText || isActive) ? 1.6 : 1.0,
+            ),
+            boxShadow: (hasText || isActive)
+                ? [BoxShadow(color: userColors[1].withValues(alpha: 0.16), blurRadius: 12)]
+                : [],
           ),
           alignment: Alignment.center,
-          child: Text(hasText ? _joinPinCtrl.text[index] : "", style: TextStyle(color: userColors[1], fontSize: 24, fontWeight: FontWeight.w900)),
+          child: Text(
+            hasText ? _joinPinCtrl.text[index] : "",
+            style: TextStyle(color: userColors[1], fontSize: 22, fontWeight: FontWeight.w900),
+          ),
         );
       }),
     );
@@ -2161,127 +3638,265 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
       builder: (context, constraints) {
         bool isMobile = constraints.maxWidth < 600;
         return SafeArea(
-          child: Stack(
-            children: [
-              Center(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(32.0),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text("SYNQ", textAlign: TextAlign.center, style: TextStyle(color: _text1, fontSize: 52, fontWeight: FontWeight.w900, letterSpacing: 6)),
-                      const SizedBox(height: 12),
-                      Text("Set your identity to begin.", textAlign: TextAlign.center, style: TextStyle(color: _text2, fontSize: 16)),
-                      const SizedBox(height: 80),
-                      Center(
-                        child: Container(
-                          width: isMobile ? double.infinity : 400,
-                          decoration: BoxDecoration(
-                            border: Border(bottom: BorderSide(color: _text1.withValues(alpha: 0.2), width: 2))
-                          ),
-                          child: TextField(
-                            controller: _nameCtrl, textAlign: TextAlign.center,
-                            textInputAction: TextInputAction.done,
-                            onSubmitted: (_) => FocusScope.of(context).unfocus(),
-                            style: TextStyle(
-                              color: _text1, fontSize: 36, fontWeight: FontWeight.w900, 
-                              shadows: [Shadow(color: _text1.withValues(alpha: 0.2), blurRadius: 20)]
-                            ),
-                            decoration: InputDecoration(border: InputBorder.none, hintText: "Your Name", hintStyle: TextStyle(color: _text2.withValues(alpha: 0.3))),
-                            onChanged: (v) async { _myDeviceName = v; final p = await SharedPreferences.getInstance(); p.setString('custom_device_name', v); },
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 32),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 520),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Center(
+                      child: liquidGlassMorphism(
+                        radius: 99,
+                        opacity: 0.10,
+                        glowColor: userColors[0],
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: 7,
+                                height: 7,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: userColors[0],
+                                  boxShadow: [BoxShadow(color: userColors[0].withValues(alpha: 0.7), blurRadius: 8)],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                "LOCAL • ENCRYPTED • P2P",
+                                style: TextStyle(color: _text2, fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 1.6),
+                              ),
+                            ],
                           ),
                         ),
                       ),
-                      const SizedBox(height: 80),
-                      Flex(
-                        direction: isMobile ? Axis.vertical : Axis.horizontal,
-                        mainAxisAlignment: MainAxisAlignment.center,
+                    ),
+                    const SizedBox(height: 18),
+                    Text(
+                      "SYNQ",
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: _text1, fontSize: 48, fontWeight: FontWeight.w900, letterSpacing: 6),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      "Instant local workspace across your devices.",
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: _text2, fontSize: 14, fontWeight: FontWeight.w500),
+                    ),
+                    const SizedBox(height: 44),
+                    Center(
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: isMobile ? double.infinity : 380),
+                        child: liquidGlassMorphism(
+                          radius: 22,
+                          opacity: 0.10,
+                          glowColor: _myColor,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
+                            child: TextField(
+                              controller: _nameCtrl,
+                              textAlign: TextAlign.center,
+                              textInputAction: TextInputAction.done,
+                              onSubmitted: (_) => FocusScope.of(context).unfocus(),
+                              style: TextStyle(color: _text1, fontSize: 22, fontWeight: FontWeight.w800, letterSpacing: -0.3),
+                              decoration: InputDecoration(
+                                border: InputBorder.none,
+                                hintText: "Device Name",
+                                hintStyle: TextStyle(color: _text2.withValues(alpha: 0.45)),
+                              ),
+                              onChanged: (v) async {
+                                _myDeviceName = v;
+                                final p = await SharedPreferences.getInstance();
+                                p.setString('custom_device_name', v);
+                              },
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 36),
+                    if (isMobile)
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           ParallaxActionCard(
-                            title: "Host Session", icon: Icons.wifi_tethering_rounded, color: userColors[0], isMobile: isMobile, panelColor: _panel, textColor: _text1,
-                            onTap: () => setState(() { _isHost = true; _myColor = userColors[0]; _currentScreen = AppScreen.hostSetup; })
+                            title: "Host Session",
+                            subtitle: "Create room & share OTP/QR",
+                            icon: Icons.wifi_tethering_rounded,
+                            color: userColors[0],
+                            isMobile: true,
+                            panelColor: _panel,
+                            textColor: _text1,
+                            isDark: _isDarkMode,
+                            onTap: () => setState(() {
+                              _isHost = true;
+                              _myColor = userColors[0];
+                              _currentScreen = AppScreen.hostSetup;
+                            }),
                           ),
-                          SizedBox(width: isMobile ? 0 : 24, height: isMobile ? 24 : 0),
+                          const SizedBox(height: 16),
                           ParallaxActionCard(
-                            title: "Join Session", icon: Icons.login_rounded, color: userColors[1], isMobile: isMobile, panelColor: _panel, textColor: _text1,
-                            onTap: () => setState(() { _isHost = false; _isJoining = false; _joinPinCtrl.clear(); _currentScreen = AppScreen.joinSetup; })
+                            title: "Join Session",
+                            subtitle: "Enter 6-digit OTP or scan QR",
+                            icon: Icons.login_rounded,
+                            color: userColors[1],
+                            isMobile: true,
+                            panelColor: _panel,
+                            textColor: _text1,
+                            isDark: _isDarkMode,
+                            onTap: () => setState(() {
+                              _isHost = false;
+                              _isJoining = false;
+                              _joinPinCtrl.clear();
+                              _currentScreen = AppScreen.joinSetup;
+                            }),
                           ),
                         ],
                       )
-                    ],
-                  ),
+                    else
+                      Row(
+                        children: [
+                          Expanded(
+                            child: ParallaxActionCard(
+                              title: "Host Session",
+                              subtitle: "Create room & share OTP/QR",
+                              icon: Icons.wifi_tethering_rounded,
+                              color: userColors[0],
+                              isMobile: false,
+                              panelColor: _panel,
+                              textColor: _text1,
+                              isDark: _isDarkMode,
+                              onTap: () => setState(() {
+                                _isHost = true;
+                                _myColor = userColors[0];
+                                _currentScreen = AppScreen.hostSetup;
+                              }),
+                            ),
+                          ),
+                          const SizedBox(width: 20),
+                          Expanded(
+                            child: ParallaxActionCard(
+                              title: "Join Session",
+                              subtitle: "Enter 6-digit OTP or scan QR",
+                              icon: Icons.login_rounded,
+                              color: userColors[1],
+                              isMobile: false,
+                              panelColor: _panel,
+                              textColor: _text1,
+                              isDark: _isDarkMode,
+                              onTap: () => setState(() {
+                                _isHost = false;
+                                _isJoining = false;
+                                _joinPinCtrl.clear();
+                                _currentScreen = AppScreen.joinSetup;
+                              }),
+                            ),
+                          ),
+                        ],
+                      ),
+                  ],
                 ),
               ),
-            ],
+            ),
           ),
         );
-      }
+      },
     );
   }
 
   Widget _buildHostSetup() {
     return SafeArea(
       key: const ValueKey('host_setup'),
-      child: Stack(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Align(
-                alignment: Alignment.topLeft,
-                child: BouncyCard(
-                  onTap: () => setState(() => _currentScreen = AppScreen.entry),
-                  child: Padding(padding: const EdgeInsets.all(24), child: Icon(Icons.arrow_back_ios_new_rounded, color: _text1, size: 28)),
+          Padding(
+            padding: const EdgeInsets.only(left: 16, top: 14),
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: BouncyCard(
+                onTap: () => setState(() => _currentScreen = AppScreen.entry),
+                child: liquidGlassMorphism(
+                  radius: 18,
+                  opacity: 0.12,
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Icon(Icons.arrow_back_ios_new_rounded, color: _text1, size: 20),
+                  ),
                 ),
               ),
-              Expanded(
-                child: Center(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.symmetric(horizontal: 32),
-                    child: Container(
-                      constraints: const BoxConstraints(maxWidth: 400),
+            ),
+          ),
+          Expanded(
+            child: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(horizontal: 28),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 400),
+                  child: liquidGlassMorphism(
+                    radius: 30,
+                    opacity: 0.10,
+                    glowColor: userColors[0],
+                    child: Padding(
+                      padding: const EdgeInsets.all(28),
                       child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
+                        mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Text("Name Your Session", textAlign: TextAlign.center, style: TextStyle(color: _text1, fontSize: 32, fontWeight: FontWeight.w900, letterSpacing: -1)),
-                          const SizedBox(height: 12),
-                          Text("Give this room a recognizable name.", textAlign: TextAlign.center, style: TextStyle(color: _text2, fontSize: 16)),
-                          const SizedBox(height: 56),
+                          Text("Name Your Session", textAlign: TextAlign.center, style: TextStyle(color: _text1, fontSize: 26, fontWeight: FontWeight.w900, letterSpacing: -0.6)),
+                          const SizedBox(height: 8),
+                          Text("Give this room a recognizable name.", textAlign: TextAlign.center, style: TextStyle(color: _text2, fontSize: 14)),
+                          const SizedBox(height: 28),
                           liquidGlassMorphism(
-                            radius: 24, opacity: 0.1, glowColor: userColors[0],
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+                            radius: 20,
+                            opacity: 0.12,
+                            glowColor: userColors[0],
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
                               child: TextField(
-                                controller: _sessionNameCtrl, style: TextStyle(color: _text1, fontSize: 24, fontWeight: FontWeight.w800), textAlign: TextAlign.center,
+                                controller: _sessionNameCtrl,
+                                style: TextStyle(color: _text1, fontSize: 20, fontWeight: FontWeight.w800),
+                                textAlign: TextAlign.center,
                                 textInputAction: TextInputAction.go,
                                 onEditingComplete: _submitHostAction,
                                 onSubmitted: (_) => _submitHostAction(),
-                                decoration: InputDecoration(hintText: "E.g. Project Sync", hintStyle: TextStyle(color: _text2.withValues(alpha: 0.5)), border: InputBorder.none),
+                                decoration: InputDecoration(
+                                  hintText: "E.g. Project Sync",
+                                  hintStyle: TextStyle(color: _text2.withValues(alpha: 0.5)),
+                                  border: InputBorder.none,
+                                ),
                               ),
                             ),
                           ),
-                          const SizedBox(height: 56),
+                          const SizedBox(height: 28),
                           BouncyCard(
                             onTap: _submitHostAction,
                             child: Container(
-                              padding: const EdgeInsets.symmetric(vertical: 24),
+                              padding: const EdgeInsets.symmetric(vertical: 18),
                               decoration: BoxDecoration(
-                                gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [userColors[0], userColors[0].withValues(alpha: 0.7)]), 
-                                borderRadius: BorderRadius.circular(24), 
-                                boxShadow: [BoxShadow(color: userColors[0].withValues(alpha: 0.4), blurRadius: 20, offset: const Offset(0, 8))]
+                                gradient: LinearGradient(
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                  colors: [userColors[0], userColors[0].withValues(alpha: 0.75)],
+                                ),
+                                borderRadius: BorderRadius.circular(20),
+                                boxShadow: [BoxShadow(color: userColors[0].withValues(alpha: 0.35), blurRadius: 18, offset: const Offset(0, 6))],
                               ),
-                              child: const Text("Generate OTP & Start", textAlign: TextAlign.center, style: TextStyle(color: Colors.black, fontSize: 18, fontWeight: FontWeight.w900)),
+                              child: const Text("Generate OTP & Start", textAlign: TextAlign.center, style: TextStyle(color: Colors.black, fontSize: 16, fontWeight: FontWeight.w900)),
                             ),
-                          )
+                          ),
                         ],
                       ),
                     ),
                   ),
                 ),
               ),
-            ],
+            ),
           ),
         ],
       ),
@@ -2291,32 +3906,49 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
   Widget _buildJoinSetup() {
     return SafeArea(
       key: const ValueKey('join_setup'),
-      child: Stack(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Align(
-                alignment: Alignment.topLeft,
-                child: BouncyCard(
-                  onTap: () => setState(() => _currentScreen = AppScreen.entry),
-                  child: Padding(padding: const EdgeInsets.all(24), child: Icon(Icons.arrow_back_ios_new_rounded, color: _text1, size: 28)),
+          Padding(
+            padding: const EdgeInsets.only(left: 16, top: 14),
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: BouncyCard(
+                onTap: () => setState(() {
+                  _isJoining = false;
+                  _currentScreen = AppScreen.entry;
+                }),
+                child: liquidGlassMorphism(
+                  radius: 18,
+                  opacity: 0.12,
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Icon(Icons.arrow_back_ios_new_rounded, color: _text1, size: 20),
+                  ),
                 ),
               ),
-              Expanded(
-                child: Center(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.symmetric(horizontal: 32),
-                    child: Container(
-                      constraints: const BoxConstraints(maxWidth: 400),
+            ),
+          ),
+          Expanded(
+            child: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 400),
+                  child: liquidGlassMorphism(
+                    radius: 30,
+                    opacity: 0.10,
+                    glowColor: userColors[1],
+                    child: Padding(
+                      padding: const EdgeInsets.all(26),
                       child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
+                        mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Text("Join Session", textAlign: TextAlign.center, style: TextStyle(color: _text1, fontSize: 32, fontWeight: FontWeight.w900, letterSpacing: -1)),
-                          const SizedBox(height: 12),
-                          Text("Enter the 6-digit OTP provided by the Host.", textAlign: TextAlign.center, style: TextStyle(color: _text2, fontSize: 16)),
-                          const SizedBox(height: 56),
+                          Text("Join Session", textAlign: TextAlign.center, style: TextStyle(color: _text1, fontSize: 26, fontWeight: FontWeight.w900, letterSpacing: -0.6)),
+                          const SizedBox(height: 8),
+                          Text("Enter the 6-digit OTP provided by the Host.", textAlign: TextAlign.center, style: TextStyle(color: _text2, fontSize: 14)),
+                          const SizedBox(height: 32),
                           GestureDetector(
                             onTap: () => FocusScope.of(context).requestFocus(_otpFocusNode),
                             child: Stack(
@@ -2325,18 +3957,22 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
                                 Opacity(
                                   opacity: 0,
                                   child: TextField(
-                                    controller: _joinPinCtrl, keyboardType: TextInputType.number, maxLength: 6,
+                                    controller: _joinPinCtrl,
+                                    keyboardType: TextInputType.number,
+                                    maxLength: 6,
                                     focusNode: _otpFocusNode,
                                     autofocus: true,
-                                    onChanged: (v) { setState((){}); if(v.length == 6) _submitJoinAction(); },
+                                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                                    onSubmitted: (_) => _submitJoinAction(),
+                                    onChanged: (v) { setState((){}); if (v.length == 6) _submitJoinAction(); },
                                     decoration: const InputDecoration(counterText: ""),
-                                  )
+                                  ),
                                 ),
                                 _buildOtpBoxes(),
-                              ]
-                            )
+                              ],
+                            ),
                           ),
-                          const SizedBox(height: 56),
+                          const SizedBox(height: 32),
                           RadarButton(
                             isScanning: _isJoining,
                             onTap: _submitJoinAction,
@@ -2344,9 +3980,8 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
                             text: "Find & Join",
                             textColor: Colors.black,
                           ),
-                          const SizedBox(height: 24),
-                          // QR Code scan button for mobile
-                          if (Platform.isAndroid || Platform.isIOS)
+                          if (Platform.isAndroid || Platform.isIOS) ...[
+                            const SizedBox(height: 16),
                             RadarButton(
                               isScanning: false,
                               onTap: _scanQrCodeToJoin,
@@ -2354,13 +3989,14 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
                               text: "Scan QR Code",
                               textColor: Colors.black,
                             ),
+                          ],
                         ],
                       ),
                     ),
                   ),
                 ),
               ),
-            ],
+            ),
           ),
         ],
       ),
@@ -2403,31 +4039,65 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
         color: _bg,
         child: Stack(
           children: [
-            Positioned.fill(child: AnimMasterStarfield(glowColor: _myColor, isDark: _isDarkMode)),
+            Positioned.fill(child: _StaticWallpaper(isDark: _isDarkMode, isChat: true)),
 
-            NotificationListener<UserScrollNotification>(
-              onNotification: (notification) {
-                if (_scrollCtrl.hasClients) {
-                  if (_scrollCtrl.offset > 100 && !_isScrolledUp) {
-                    setState(() => _isScrolledUp = true);
-                  } else if (_scrollCtrl.offset <= 100 && _isScrolledUp) {
-                    setState(() => _isScrolledUp = false);
+            if (filtered.isEmpty)
+              Center(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 32),
+                  child: liquidGlassMorphism(
+                    radius: 28,
+                    opacity: 0.08,
+                    glowColor: _myColor,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.auto_awesome_rounded, color: _myColor.withValues(alpha: 0.8), size: 36),
+                          const SizedBox(height: 12),
+                          Text(
+                            _currentFilter == null ? "Session Ready" : "No ${_sortLabel(_currentFilter)} items yet",
+                            style: TextStyle(color: _text1, fontSize: 16, fontWeight: FontWeight.w800),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            _peers.isEmpty
+                                ? "Share the OTP or QR code from the key button to connect devices."
+                                : "Send text, paste code, or drop files to share with ${_peers.length} connected device(s).",
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: _text2, fontSize: 12),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              )
+            else
+              NotificationListener<UserScrollNotification>(
+                onNotification: (notification) {
+                  if (_scrollCtrl.hasClients) {
+                    if (_scrollCtrl.offset > 100 && !_isScrolledUp) {
+                      setState(() => _isScrolledUp = true);
+                    } else if (_scrollCtrl.offset <= 100 && _isScrolledUp) {
+                      setState(() => _isScrolledUp = false);
+                    }
                   }
-                }
-                return true;
-              },
-              child: ListView.builder(
-                controller: _scrollCtrl,
-                reverse: true,
-                padding: const EdgeInsets.only(top: 180, bottom: 180),
-                itemCount: filtered.length,
-                itemBuilder: (c, i) => _buildChatBubble(filtered[filtered.length - 1 - i]),
+                  return true;
+                },
+                child: ListView.builder(
+                  controller: _scrollCtrl,
+                  reverse: true,
+                  padding: const EdgeInsets.only(top: 100, bottom: 180),
+                  itemCount: filtered.length,
+                  itemBuilder: (c, i) => _buildChatBubble(filtered[filtered.length - 1 - i]),
+                ),
               ),
-            ),
 
             if (_isTransferring)
               Positioned(
-                top: 140,
+                top: 90,
                 left: 20,
                 right: 20,
                 child: liquidGlassMorphism(
@@ -2459,161 +4129,148 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
                 ),
               ),
 
-            AnimatedAlign(
-              duration: const Duration(milliseconds: 400),
-              curve: Curves.easeOutCubic,
-              alignment: Alignment.topLeft,
+            // Unified Top Bar: Left (clickable device name + connected count, NO OTP), Middle (session time), Right (actions + Oreo/Hotdog menu)
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
               child: SafeArea(
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 16, left: 16),
-                  child: liquidGlassMorphism(
-                    radius: 20,
-                    opacity: 0.15,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(_sessionName, style: TextStyle(color: _text1, fontSize: 18, fontWeight: FontWeight.w900, letterSpacing: -0.5)),
-                          AnimatedSize(
-                            duration: const Duration(milliseconds: 300),
-                            curve: Curves.easeOutCubic,
-                            child: _isScrolledUp
-                                ? const SizedBox.shrink()
-                                : Padding(padding: const EdgeInsets.only(left: 8), child: Text(_hostName, style: TextStyle(color: _text2, fontSize: 12, fontWeight: FontWeight.w600))),
-                          ),
-                          if (_isHost && _sessionOtp.isNotEmpty) ...[
-                            const SizedBox(width: 12),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: userColors[0].withValues(alpha: 0.2),
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(color: userColors[0].withValues(alpha: 0.5)),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(Icons.vpn_key_rounded, size: 14, color: userColors[0]),
-                                  const SizedBox(width: 4),
-                                  Text(_sessionOtp, style: TextStyle(color: userColors[0], fontSize: 14, fontWeight: FontWeight.w900, letterSpacing: 2)),
-                                ],
-                              ),
+                bottom: false,
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final bool isWide = constraints.maxWidth >= 560;
+                    final double itemW = isWide ? 42.0 : 34.0;
+                    final List<IconData> rightIcons = [
+                      Icons.key_rounded,
+                      if (Platform.isAndroid) Icons.touch_app_rounded,
+                      Icons.menu_rounded,
+                      Icons.power_settings_new_rounded,
+                    ];
+                    final List<Widget Function(Color color)?> rightCustomBuilders = [
+                      null,
+                      if (Platform.isAndroid) null,
+                      (c) => _OreoHotDogMenuIcon(color: c, size: 19),
+                      null,
+                    ];
+                    final List<Color> rightColors = [
+                      userColors[0],
+                      if (Platform.isAndroid) userColors[4],
+                      userColors[1],
+                      Colors.redAccent,
+                    ];
+                    final List<VoidCallback> rightActions = [
+                      _showOtpBubble,
+                      if (Platform.isAndroid) _toggleTrackpadMode,
+                      _showOreoMenu,
+                      _showExitConfirmation,
+                    ];
+
+                    final leftWidget = Align(
+                      alignment: Alignment.centerLeft,
+                      child: BouncyCard(
+                        onTap: () => _showUsersBubble(alignLeft: true),
+                        child: liquidGlassMorphism(
+                          radius: 18,
+                          opacity: 0.14,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Flexible(
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        _myDeviceName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(color: _text1, fontSize: 13, fontWeight: FontWeight.w900, letterSpacing: -0.3),
+                                      ),
+                                      if (_sessionName.isNotEmpty)
+                                        Text(
+                                          _sessionName,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(color: _text2, fontSize: 10, fontWeight: FontWeight.w600),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                  decoration: BoxDecoration(
+                                    color: _myColor.withValues(alpha: 0.18),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(color: _myColor.withValues(alpha: 0.4)),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(Icons.devices_rounded, size: 11, color: _myColor),
+                                      const SizedBox(width: 3),
+                                      Text(
+                                        "${_peers.length + 1}/5",
+                                        style: TextStyle(color: _myColor, fontSize: 11, fontWeight: FontWeight.w900),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
                             ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-
-            AnimatedAlign(
-              duration: const Duration(milliseconds: 400),
-              curve: Curves.easeOutCubic,
-              alignment: _isScrolledUp ? Alignment.topRight : Alignment.topLeft,
-              child: SafeArea(
-                child: AnimatedOpacity(
-                  duration: const Duration(milliseconds: 300),
-                  opacity: _isScrolledUp ? 0.0 : 1.0,
-                  child: IgnorePointer(
-                    ignoring: _isScrolledUp,
-                    child: Padding(
-                      padding: const EdgeInsets.only(top: 72, left: 16, right: 16),
-                      child: _buildParticipantList(compact: false),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-
-            AnimatedAlign(
-              duration: const Duration(milliseconds: 400),
-              curve: Curves.easeOutCubic,
-              alignment: _isScrolledUp ? Alignment.topCenter : Alignment.topLeft,
-              child: SafeArea(
-                child: AnimatedPadding(
-                  duration: const Duration(milliseconds: 400),
-                  curve: Curves.easeOutCubic,
-                  padding: EdgeInsets.only(top: _isScrolledUp ? 84 : 124, left: _isScrolledUp ? 0 : 16),
-                  child: MagnifyingScrubBar(
-                    isDark: _isDarkMode,
-                    labels: const ["ALL", "TEXT", "FILE", "CODE"],
-                    selectedIndex: _getFilterIndex(),
-                    itemWidth: 56,
-                    height: 38,
-                    accentColor: _myColor,
-                    onSelect: (idx) {
-                      setState(() {
-                        if (idx == 0) {
-                          _currentFilter = null;
-                        } else if (idx == 1) {
-                          _currentFilter = MsgType.text;
-                        } else if (idx == 2) {
-                          _currentFilter = MsgType.file;
-                        } else if (idx == 3) {
-                          _currentFilter = MsgType.code;
-                        }
-                      });
-                    },
-                  ),
-                ),
-              ),
-            ),
-
-            AnimatedAlign(
-              duration: const Duration(milliseconds: 400),
-              curve: Curves.easeOutCubic,
-              alignment: Alignment.topRight,
-              child: SafeArea(
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 16, right: 16),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: Colors.redAccent.withValues(alpha: 0.1),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: Colors.redAccent.withValues(alpha: 0.3)),
+                          ),
                         ),
+                      ),
+                    );
+
+                    final timerWidget = liquidGlassMorphism(
+                      radius: 14,
+                      opacity: 0.12,
+                      glowColor: const Color(0xFFFF3366),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                         child: Text(
                           "${_sessionSecondsRemaining ~/ 60}:${(_sessionSecondsRemaining % 60).toString().padLeft(2, '0')}",
-                          style: const TextStyle(color: Color(0xFFFF3366), fontWeight: FontWeight.w900, fontSize: 14),
+                          style: const TextStyle(color: Color(0xFFFF3366), fontWeight: FontWeight.w900, fontSize: 13),
                         ),
                       ),
-                      const SizedBox(width: 12),
-                      MagnifyingScrubBar(
+                    );
+
+                    final rightBar = Align(
+                      alignment: Alignment.centerRight,
+                      child: MagnifyingScrubBar(
                         isDark: _isDarkMode,
-                        icons: [Icons.people_alt_rounded, _isDarkMode ? Icons.light_mode_rounded : Icons.dark_mode_rounded, Icons.key_rounded, Icons.content_copy_rounded, Icons.power_settings_new_rounded],
-                        specificColors: [userColors[1], userColors[2], userColors[0], userColors[3], Colors.redAccent],
+                        icons: rightIcons,
+                        customBuilders: rightCustomBuilders,
+                        specificColors: rightColors,
                         selectedIndex: -1,
-                        itemWidth: 46,
-                        height: 38,
+                        itemWidth: itemW,
+                        height: 36,
                         accentColor: Colors.white,
-                        onSelect: (idx) async {
-                          if (idx == 0) {
-                            _showUsersBubble();
-                          } else if (idx == 1) {
-                            setState(() => _isDarkMode = !_isDarkMode);
-                            final p = await SharedPreferences.getInstance();
-                            p.setBool('is_dark_mode', _isDarkMode);
-                          } else if (idx == 2) {
-                            _showOtpBubble();
-                          } else if (idx == 3) {
-                            setState(() => _autoSaveClipboard = !_autoSaveClipboard);
-                            final p = await SharedPreferences.getInstance();
-                            p.setBool('auto_save_clipboard', _autoSaveClipboard);
-                            _showMinimalAlert(_autoSaveClipboard ? "📋 Clipboard auto-save enabled" : "📋 Clipboard auto-save disabled");
-                          } else if (idx == 4) {
-                            _showExitConfirmation();
+                        onSelect: (idx) {
+                          if (idx >= 0 && idx < rightActions.length) {
+                            rightActions[idx]();
                           }
                         },
                       ),
-                    ],
-                  ),
+                    );
+
+                    return Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Expanded(child: leftWidget),
+                          const SizedBox(width: 8),
+                          timerWidget,
+                          const SizedBox(width: 8),
+                          if (isWide) Expanded(child: rightBar) else rightBar,
+                        ],
+                      ),
+                    );
+                  },
                 ),
               ),
             ),
@@ -2662,12 +4319,15 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
                       children: [
                         Icon(Icons.cloud_upload_rounded, size: 100, color: _myColor),
                         const SizedBox(height: 24),
-                        Text("Drop to send to ${_peers.length} peers", style: TextStyle(color: _myColor, fontSize: 24, fontWeight: FontWeight.w900)),
+                        Text("Drop to send to ${_peers.length} people", style: TextStyle(color: _myColor, fontSize: 24, fontWeight: FontWeight.w900)),
                       ],
                     ),
                   ),
                 ),
               ),
+
+            // Trackpad overlay
+            _buildTrackpadOverlay(),
           ],
         ),
       ),
@@ -2814,9 +4474,9 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
           children: [
             if (_currentScreen != AppScreen.chat)
               Positioned.fill(
-                child: AnimMasterStarfield(
-                  glowColor: userColors[0], 
+                child: _StaticWallpaper(
                   isDark: _isDarkMode,
+                  isChat: false,
                 ),
               ),
 
@@ -2873,7 +4533,7 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
 
 // QR Scanner Screen for mobile join
 class _QrScannerScreen extends StatefulWidget {
-  final Function(String) onScan;
+  final void Function(String otp, String? ip, int port) onScan;
   const _QrScannerScreen({required this.onScan});
 
   @override
@@ -2896,11 +4556,11 @@ class _QrScannerScreenState extends State<_QrScannerScreen> {
       backgroundColor: Colors.black,
       appBar: AppBar(
         backgroundColor: Colors.black,
-        title: Text("Scan QR Code", style: TextStyle(color: Colors.white)),
-        iconTheme: IconThemeData(color: Colors.white),
+        title: const Text("Scan QR Code", style: TextStyle(color: Colors.white)),
+        iconTheme: const IconThemeData(color: Colors.white),
         actions: [
           IconButton(
-            icon: Icon(Icons.flash_on, color: Colors.white),
+            icon: const Icon(Icons.flash_on, color: Colors.white),
             onPressed: () => controller.toggleTorch(),
           ),
         ],
@@ -2913,14 +4573,18 @@ class _QrScannerScreenState extends State<_QrScannerScreen> {
               if (_scanned) return;
               final List<Barcode> barcodes = capture.barcodes;
               for (final barcode in barcodes) {
-                if (barcode.rawValue != null && barcode.rawValue!.startsWith('synq://join')) {
+                final raw = barcode.rawValue?.trim();
+                if (raw == null || !raw.startsWith('synq://join')) continue;
+                final uri = Uri.tryParse(raw);
+                if (uri == null) continue;
+                final otp = uri.queryParameters['otp']?.trim();
+                if (otp != null && RegExp(r'^\d{6}$').hasMatch(otp)) {
                   setState(() => _scanned = true);
-                  final uri = Uri.parse(barcode.rawValue!);
-                  final otp = uri.queryParameters['otp'];
-                  if (otp != null && otp.length == 6) {
-                    widget.onScan(otp);
-                    return;
-                  }
+                  final ip = uri.queryParameters['ip']?.trim();
+                  final port = int.tryParse(uri.queryParameters['port'] ?? '') ?? 4444;
+                  controller.stop();
+                  widget.onScan(otp, ip, port);
+                  return;
                 }
               }
             },

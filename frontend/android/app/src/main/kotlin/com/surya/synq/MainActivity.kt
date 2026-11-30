@@ -1,6 +1,7 @@
 package com.surya.synq
 
 import android.content.ContentValues
+import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -14,9 +15,25 @@ import java.io.FileInputStream
 
 class MainActivity: FlutterActivity() {
     private val CHANNEL = "com.surya.synq/media"
+    private val DEEPLINK_CHANNEL = "com.surya.synq/deeplink"
+    private var deepLinkChannel: MethodChannel? = null
+    private var pendingDeepLink: String? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+
+        extractDeepLink(intent)?.let { pendingDeepLink = it }
+
+        deepLinkChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, DEEPLINK_CHANNEL)
+        deepLinkChannel?.setMethodCallHandler { call, result ->
+            if (call.method == "getInitialLink") {
+                val link = pendingDeepLink
+                pendingDeepLink = null
+                result.success(link)
+            } else {
+                result.notImplemented()
+            }
+        }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
             if (call.method == "saveToDownloads") {
@@ -39,6 +56,25 @@ class MainActivity: FlutterActivity() {
                 result.notImplemented()
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractDeepLink(intent)?.let { uri ->
+            pendingDeepLink = uri
+            deepLinkChannel?.invokeMethod("onDeepLink", uri)
+        }
+    }
+
+    private fun extractDeepLink(intent: Intent?): String? {
+        if (intent?.action == Intent.ACTION_VIEW) {
+            val data = intent.data
+            if (data != null && data.scheme == "synq") {
+                return data.toString()
+            }
+        }
+        return null
     }
 
     private fun getMimeType(fileName: String): String {

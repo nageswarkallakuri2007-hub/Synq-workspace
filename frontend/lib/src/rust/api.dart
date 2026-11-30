@@ -7,8 +7,8 @@ import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `handle_client`, `push_event`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `EVENT_QUEUE`, `EncryptedPayload`, `OTP_STORE`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `deref`, `deref`, `fmt`, `initialize`, `initialize`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `EVENT_QUEUE`, `EncryptedPayload`, `OTP_STORE`, `TRACKPAD_ACTIVE`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `deref`, `deref`, `deref`, `fmt`, `initialize`, `initialize`, `initialize`
 
 Future<String> getEngineStatus() =>
     RustLib.instance.api.crateApiGetEngineStatus();
@@ -23,11 +23,56 @@ Future<List<String>> checkNetworkEvents() =>
 Future<String> encryptText({required String plaintext}) =>
     RustLib.instance.api.crateApiEncryptText(plaintext: plaintext);
 
+Future<String> startTrackpadListener() =>
+    RustLib.instance.api.crateApiStartTrackpadListener();
+
+Future<String> stopTrackpadListener() =>
+    RustLib.instance.api.crateApiStopTrackpadListener();
+
+Future<void> simulateTrackpadMove({required int dx, required int dy}) =>
+    RustLib.instance.api.crateApiSimulateTrackpadMove(dx: dx, dy: dy);
+
+Future<void> simulateTrackpadClick({
+  required int x,
+  required int y,
+  required int button,
+}) => RustLib.instance.api.crateApiSimulateTrackpadClick(
+  x: x,
+  y: y,
+  button: button,
+);
+
 Future<String> generateOtp({required String ip}) =>
     RustLib.instance.api.crateApiGenerateOtp(ip: ip);
 
 Future<bool> verifyOtp({required String ip, required String submittedOtp}) =>
     RustLib.instance.api.crateApiVerifyOtp(ip: ip, submittedOtp: submittedOtp);
+
+Future<String> trackpadMotion({
+  required String ip,
+  required int port,
+  required int dx,
+  required int dy,
+}) => RustLib.instance.api.crateApiTrackpadMotion(
+  ip: ip,
+  port: port,
+  dx: dx,
+  dy: dy,
+);
+
+Future<String> trackpadClick({
+  required String ip,
+  required int port,
+  required int x,
+  required int y,
+  required int button,
+}) => RustLib.instance.api.crateApiTrackpadClick(
+  ip: ip,
+  port: port,
+  x: x,
+  y: y,
+  button: button,
+);
 
 Future<String> sendPing({
   required String ip,

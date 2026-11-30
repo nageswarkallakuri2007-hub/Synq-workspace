@@ -64,7 +64,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.12.0';
 
   @override
-  int get rustContentHash => 805139867;
+  int get rustContentHash => 299677989;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -107,7 +107,34 @@ abstract class RustLibApi extends BaseApi {
     required String payload,
   });
 
+  Future<void> crateApiSimulateTrackpadClick({
+    required int x,
+    required int y,
+    required int button,
+  });
+
+  Future<void> crateApiSimulateTrackpadMove({required int dx, required int dy});
+
   Future<String> crateApiStartServer({required int port});
+
+  Future<String> crateApiStartTrackpadListener();
+
+  Future<String> crateApiStopTrackpadListener();
+
+  Future<String> crateApiTrackpadClick({
+    required String ip,
+    required int port,
+    required int x,
+    required int y,
+    required int button,
+  });
+
+  Future<String> crateApiTrackpadMotion({
+    required String ip,
+    required int port,
+    required int dx,
+    required int dy,
+  });
 
   Future<bool> crateApiVerifyOtp({
     required String ip,
@@ -398,6 +425,78 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  Future<void> crateApiSimulateTrackpadClick({
+    required int x,
+    required int y,
+    required int button,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_i_16(x, serializer);
+          sse_encode_i_16(y, serializer);
+          sse_encode_i_16(button, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 10,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiSimulateTrackpadClickConstMeta,
+        argValues: [x, y, button],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSimulateTrackpadClickConstMeta =>
+      const TaskConstMeta(
+        debugName: "simulate_trackpad_click",
+        argNames: ["x", "y", "button"],
+      );
+
+  @override
+  Future<void> crateApiSimulateTrackpadMove({
+    required int dx,
+    required int dy,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_i_16(dx, serializer);
+          sse_encode_i_16(dy, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 11,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiSimulateTrackpadMoveConstMeta,
+        argValues: [dx, dy],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSimulateTrackpadMoveConstMeta =>
+      const TaskConstMeta(
+        debugName: "simulate_trackpad_move",
+        argNames: ["dx", "dy"],
+      );
+
+  @override
   Future<String> crateApiStartServer({required int port}) {
     return handler.executeNormal(
       NormalTask(
@@ -407,7 +506,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 10,
+            funcId: 12,
             port: port_,
           );
         },
@@ -426,6 +525,138 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "start_server", argNames: ["port"]);
 
   @override
+  Future<String> crateApiStartTrackpadListener() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 13,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiStartTrackpadListenerConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiStartTrackpadListenerConstMeta =>
+      const TaskConstMeta(debugName: "start_trackpad_listener", argNames: []);
+
+  @override
+  Future<String> crateApiStopTrackpadListener() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 14,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiStopTrackpadListenerConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiStopTrackpadListenerConstMeta =>
+      const TaskConstMeta(debugName: "stop_trackpad_listener", argNames: []);
+
+  @override
+  Future<String> crateApiTrackpadClick({
+    required String ip,
+    required int port,
+    required int x,
+    required int y,
+    required int button,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(ip, serializer);
+          sse_encode_u_16(port, serializer);
+          sse_encode_i_16(x, serializer);
+          sse_encode_i_16(y, serializer);
+          sse_encode_i_16(button, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 15,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiTrackpadClickConstMeta,
+        argValues: [ip, port, x, y, button],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiTrackpadClickConstMeta => const TaskConstMeta(
+    debugName: "trackpad_click",
+    argNames: ["ip", "port", "x", "y", "button"],
+  );
+
+  @override
+  Future<String> crateApiTrackpadMotion({
+    required String ip,
+    required int port,
+    required int dx,
+    required int dy,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(ip, serializer);
+          sse_encode_u_16(port, serializer);
+          sse_encode_i_16(dx, serializer);
+          sse_encode_i_16(dy, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 16,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiTrackpadMotionConstMeta,
+        argValues: [ip, port, dx, dy],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiTrackpadMotionConstMeta => const TaskConstMeta(
+    debugName: "trackpad_motion",
+    argNames: ["ip", "port", "dx", "dy"],
+  );
+
+  @override
   Future<bool> crateApiVerifyOtp({
     required String ip,
     required String submittedOtp,
@@ -439,7 +670,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 11,
+            funcId: 17,
             port: port_,
           );
         },
@@ -469,6 +700,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   bool dco_decode_bool(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as bool;
+  }
+
+  @protected
+  int dco_decode_i_16(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as int;
   }
 
   @protected
@@ -512,6 +749,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   bool sse_decode_bool(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getUint8() != 0;
+  }
+
+  @protected
+  int sse_decode_i_16(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getInt16();
   }
 
   @protected
@@ -566,6 +809,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_bool(bool self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     serializer.buffer.putUint8(self ? 1 : 0);
+  }
+
+  @protected
+  void sse_encode_i_16(int self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putInt16(self);
   }
 
   @protected
