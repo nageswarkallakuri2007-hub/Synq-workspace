@@ -31,31 +31,89 @@ const List<Color> userColors = [
   Color(0xFFFF375F), 
 ];
 
+const String kStopBackgroundActionId = 'stop_background';
+const int kForegroundNotificationId = 888;
+const String kForegroundChannelId = 'synq_foreground';
+
+Future<void> showBackgroundNotification(FlutterLocalNotificationsPlugin plugin) async {
+  const AndroidNotificationDetails androidDetails = AndroidNotificationDetails(
+    kForegroundChannelId,
+    'Synq Background Service',
+    importance: Importance.low,
+    priority: Priority.low,
+    ongoing: true,
+    autoCancel: false,
+    showWhen: false,
+    actions: <AndroidNotificationAction>[
+      AndroidNotificationAction(
+        kStopBackgroundActionId,
+        'Stop Background',
+        showsUserInterface: false,
+        cancelNotification: true,
+      ),
+    ],
+  );
+  await plugin.show(
+    id: kForegroundNotificationId,
+    title: 'Synq is Active',
+    body: 'Running securely in the background',
+    notificationDetails: const NotificationDetails(android: androidDetails),
+  );
+}
+
+@pragma('vm:entry-point')
+void onNotificationAction(NotificationResponse response) {
+  if (response.actionId == kStopBackgroundActionId) {
+    FlutterBackgroundService().invoke('stopService');
+    FlutterLocalNotificationsPlugin().cancel(id: kForegroundNotificationId);
+  }
+}
+
 @pragma('vm:entry-point')
 void onBackgroundStart(ServiceInstance service) async {
   DartPluginRegistrant.ensureInitialized();
   WidgetsFlutterBinding.ensureInitialized();
+  final FlutterLocalNotificationsPlugin notifications = FlutterLocalNotificationsPlugin();
+  const AndroidInitializationSettings androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+  await notifications.initialize(
+    settings: const InitializationSettings(android: androidInit),
+    onDidReceiveNotificationResponse: onNotificationAction,
+    onDidReceiveBackgroundNotificationResponse: onNotificationAction,
+  );
   if (service is AndroidServiceInstance) {
     service.on('setAsForeground').listen((event) => service.setAsForegroundService());
     service.on('setAsBackground').listen((event) => service.setAsBackgroundService());
+    await showBackgroundNotification(notifications);
   }
-  service.on('stopService').listen((event) => service.stopSelf());
-  Timer.periodic(const Duration(seconds: 15), (timer) async {
+  Timer? heartbeatTimer;
+  service.on('stopService').listen((event) async {
+    heartbeatTimer?.cancel();
+    heartbeatTimer = null;
+    await notifications.cancel(id: kForegroundNotificationId);
+    service.stopSelf();
+  });
+  heartbeatTimer = Timer.periodic(const Duration(seconds: 15), (timer) async {
     if (service is AndroidServiceInstance) {
-      service.setForegroundNotificationInfo(title: "Synq is Active", content: "Running securely in the background");
+      await showBackgroundNotification(notifications);
     }
   });
 }
 
 Future<void> initializeBackgroundService() async {
   final service = FlutterBackgroundService();
-  const AndroidNotificationChannel channel = AndroidNotificationChannel('synq_foreground', 'Synq Background Service', importance: Importance.low);
+  const AndroidNotificationChannel channel = AndroidNotificationChannel(kForegroundChannelId, 'Synq Background Service', importance: Importance.low);
   final FlutterLocalNotificationsPlugin flutterLocalNotificationsPlugin = FlutterLocalNotificationsPlugin();
   if (Platform.isAndroid) {
+    const AndroidInitializationSettings androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+    await flutterLocalNotificationsPlugin.initialize(
+      settings: const InitializationSettings(android: androidInit),
+      onDidReceiveNotificationResponse: onNotificationAction,
+      onDidReceiveBackgroundNotificationResponse: onNotificationAction,
+    );
     await flutterLocalNotificationsPlugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()?.createNotificationChannel(channel);
   }
   await service.configure(
-    androidConfiguration: AndroidConfiguration(onStart: onBackgroundStart, autoStart: true, isForegroundMode: true, notificationChannelId: 'synq_foreground', initialNotificationTitle: 'Synq', initialNotificationContent: 'Active', foregroundServiceNotificationId: 888),
+    androidConfiguration: AndroidConfiguration(onStart: onBackgroundStart, autoStart: true, isForegroundMode: true, notificationChannelId: kForegroundChannelId, initialNotificationTitle: 'Synq', initialNotificationContent: 'Active', foregroundServiceNotificationId: kForegroundNotificationId),
     iosConfiguration: IosConfiguration(autoStart: true, onForeground: onBackgroundStart, onBackground: (ServiceInstance service) { return true; }),
   );
 }
@@ -671,7 +729,19 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
   String? _joinRejectReason;
 
   int _sessionSecondsRemaining = 3600;
+  int _maxParticipants = 5; // Total people including host (2..10)
+  int _selectedSessionMinutes = 60;
+  String? _selectedSenderFilter;
+  static const List<int> _sessionTimeOptions = [15, 30, 45, 60, 90, 120, 180];
+  late final FixedExtentScrollController _peopleWheelCtrl = FixedExtentScrollController(initialItem: 3); // 5 people (index 5 - 2)
+  late final FixedExtentScrollController _timeWheelCtrl = FixedExtentScrollController(initialItem: 3); // 60m
   Timer? _sessionTimer;
+
+  String _formatSessionMinutes(int mins) {
+    if (mins >= 60 && mins % 60 == 0) return "${mins ~/ 60}h";
+    if (mins >= 60) return "${mins ~/ 60}h ${mins % 60}m";
+    return "${mins}m";
+  }
   Timer? _eventTimer;
   Timer? _heartbeatTimer;
 
@@ -1949,7 +2019,7 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
         _hostName = _myDeviceName;
         _sessionOtp = newOtp;
         _currentScreen = AppScreen.chat;
-        _sessionSecondsRemaining = 3600;
+        _sessionSecondsRemaining = _selectedSessionMinutes * 60;
       });
       _startTimers();
       _showInitialDialogs();
@@ -1984,49 +2054,211 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
     showDialog(
       context: context,
       barrierDismissible: true,
+      barrierColor: Colors.black.withValues(alpha: 0.58),
       builder: (ctx) => Center(
         child: Material(
           color: Colors.transparent,
-          child: liquidGlassMorphism(
-            radius: 36, opacity: 0.1, glowColor: userColors[0],
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 360),
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(32),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.qr_code_rounded, color: userColors[0], size: 56),
-                    const SizedBox(height: 20),
-                    Text("Scan to Join", textAlign: TextAlign.center, style: TextStyle(color: _text1, fontSize: 20, fontWeight: FontWeight.w900)),
-                    const SizedBox(height: 8),
-                    Text("Share this QR code with nearby devices", textAlign: TextAlign.center, style: TextStyle(color: _text2, fontSize: 14)),
-                    const SizedBox(height: 20),
-                    Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(16),
+              constraints: const BoxConstraints(maxWidth: 368),
+              child: liquidGlassMorphism(
+                radius: 32,
+                opacity: 0.14,
+                glowColor: userColors[0],
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // Top status row + close button
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: userColors[0].withValues(alpha: 0.18),
+                              borderRadius: BorderRadius.circular(100),
+                              border: Border.all(color: userColors[0].withValues(alpha: 0.45)),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  width: 7,
+                                  height: 7,
+                                  decoration: const BoxDecoration(
+                                    color: Color(0xFF00E676),
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  "LIVE SESSION",
+                                  style: TextStyle(color: _text1, fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 1.0),
+                                ),
+                              ],
+                            ),
+                          ),
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () => Navigator.pop(ctx),
+                            icon: Icon(Icons.close_rounded, color: _text2, size: 20),
+                          ),
+                        ],
                       ),
-                      child: QrImageView(
-                        data: qrData,
-                        version: QrVersions.auto,
-                        size: 220.0,
-                        backgroundColor: Colors.white,
+                      const SizedBox(height: 14),
+                      // Session title & subtitle
+                      Text(
+                        _sessionName.isNotEmpty ? _sessionName : "Scan to Join",
+                        textAlign: TextAlign.center,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: _text1, fontSize: 22, fontWeight: FontWeight.w900, letterSpacing: -0.4),
                       ),
-                    ),
-                    const SizedBox(height: 20),
-                    Text("OTP: $_sessionOtp", style: TextStyle(color: userColors[0], fontSize: 24, fontWeight: FontWeight.w900, letterSpacing: 4)),
-                    const SizedBox(height: 20),
-                    BouncyCard(
-                      onTap: () => Navigator.pop(ctx),
-                      child: Container(
-                        width: double.infinity, padding: const EdgeInsets.symmetric(vertical: 16),
-                        decoration: BoxDecoration(color: userColors[0], borderRadius: BorderRadius.circular(16)),
-                        child: const Text("Got it", textAlign: TextAlign.center, style: TextStyle(color: Colors.black, fontSize: 16, fontWeight: FontWeight.w900)),
+                      const SizedBox(height: 6),
+                      Text(
+                        "Scan with Synq on nearby devices",
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: _text2, fontSize: 13),
                       ),
-                    ),
-                  ],
+                      const SizedBox(height: 12),
+                      // Metadata pills (max people + duration)
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        alignment: WrapAlignment.center,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.08),
+                              borderRadius: BorderRadius.circular(100),
+                              border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.group_rounded, color: userColors[0], size: 13),
+                                const SizedBox(width: 5),
+                                Text("Max $_maxParticipants", style: TextStyle(color: _text1, fontSize: 11, fontWeight: FontWeight.w700)),
+                              ],
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.08),
+                              borderRadius: BorderRadius.circular(100),
+                              border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.timer_outlined, color: userColors[0], size: 13),
+                                const SizedBox(width: 5),
+                                Text(
+                                  _selectedSessionMinutes >= 60
+                                      ? "${_selectedSessionMinutes ~/ 60}${_selectedSessionMinutes % 60 == 0 ? 'h' : '.5h'}"
+                                      : "${_selectedSessionMinutes}m",
+                                  style: TextStyle(color: _text1, fontSize: 11, fontWeight: FontWeight.w700),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 20),
+                      // Clean framed QR card
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(24),
+                          boxShadow: [
+                            BoxShadow(
+                              color: userColors[0].withValues(alpha: 0.25),
+                              blurRadius: 24,
+                              spreadRadius: 1,
+                            ),
+                          ],
+                        ),
+                        child: QrImageView(
+                          data: qrData,
+                          version: QrVersions.auto,
+                          size: 200.0,
+                          backgroundColor: Colors.white,
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      // OTP Pill with one-tap copy
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: userColors[0].withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(color: userColors[0].withValues(alpha: 0.35)),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  "ONE-TIME PASSCODE",
+                                  style: TextStyle(color: _text2, fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 1.0),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  _sessionOtp,
+                                  style: TextStyle(color: _text1, fontSize: 22, fontWeight: FontWeight.w900, letterSpacing: 5),
+                                ),
+                              ],
+                            ),
+                            IconButton(
+                              onPressed: () {
+                                Clipboard.setData(ClipboardData(text: _sessionOtp));
+                                _showMinimalAlert("✅ OTP copied to clipboard");
+                              },
+                              style: IconButton.styleFrom(
+                                backgroundColor: userColors[0].withValues(alpha: 0.2),
+                              ),
+                              icon: Icon(Icons.copy_rounded, color: _text1, size: 18),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      // Modern primary button
+                      BouncyCard(
+                        onTap: () => Navigator.pop(ctx),
+                        child: Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(vertical: 15),
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              colors: [userColors[0], const Color(0xFF00C8FF)],
+                            ),
+                            borderRadius: BorderRadius.circular(18),
+                            boxShadow: [
+                              BoxShadow(
+                                color: userColors[0].withValues(alpha: 0.35),
+                                blurRadius: 16,
+                                offset: const Offset(0, 6),
+                              ),
+                            ],
+                          ),
+                          child: const Text(
+                            "Done",
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w800, letterSpacing: 0.3),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -2137,7 +2369,7 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
                     final ack = await encryptText(plaintext: "SYNQ_OTP_ACK|$hostReplyIp|SUCCESS|$_sessionName|$_myDeviceName|$colorIdx|$_sessionSecondsRemaining|$_myPlatform|$joinerIp");
                     await sendPing(ip: joinerIp, port: 4444, payload: ack);
                     await _broadcastPeerList();
-                  } else if (_peers.length < 4) {
+                  } else if (_peers.length < (_maxParticipants - 1)) {
                     int newIndex = _peers.length + 1;
                     Color assigned = userColors[newIndex % userColors.length];
 
@@ -2157,7 +2389,7 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
                     await _broadcastPeerList();
                     _addSystemMessage("$joinerName joined the session.");
                   } else {
-                    final rej = await encryptText(plaintext: "SYNQ_OTP_ACK|$hostReplyIp|FULL");
+                    final rej = await encryptText(plaintext: "SYNQ_OTP_ACK|$hostReplyIp|FULL|$_maxParticipants");
                     await sendPing(ip: joinerIp, port: 4444, payload: rej);
                   }
                 } else {
@@ -2205,8 +2437,9 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
                     _isJoining = false;
                   });
                 } else if (parts[2] == "FULL") {
+                  final maxCap = parts.length >= 4 ? (int.tryParse(parts[3]) ?? 10) : 10;
                   setState(() {
-                    _joinRejectReason = "❌ Session is full (max 5 devices).";
+                    _joinRejectReason = "❌ Session is full (max $maxCap people).";
                     _isJoining = false;
                   });
                 } else if (parts[2] == "FAIL") {
@@ -2789,8 +3022,16 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
       return;
     }
 
-    // Request camera permission
-    final cameraPermission = await Permission.camera.request();
+    // Request camera permission (handle permanent denial gracefully on newer Android versions)
+    var cameraPermission = await Permission.camera.status;
+    if (!cameraPermission.isGranted) {
+      cameraPermission = await Permission.camera.request();
+    }
+    if (cameraPermission.isPermanentlyDenied || cameraPermission.isRestricted) {
+      _showMinimalAlert("❌ Camera access blocked. Please allow Camera in App Settings.");
+      await openAppSettings();
+      return;
+    }
     if (!cameraPermission.isGranted) {
       _showMinimalAlert("❌ Camera permission required for QR scanning");
       return;
@@ -2938,6 +3179,86 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
       if (_currentScreen != AppScreen.joinSetup || _joinRejectReason != null) { break; }
     }
 
+    // Fast path 3: adjacent /24 subnet discovery (e.g. campus/office Wi-Fi where
+    // devices share the same SSID on 10.101.17.x and 10.101.18.x).
+    if (mounted && _currentScreen == AppScreen.joinSetup && _joinRejectReason == null && localIps.isNotEmpty) {
+      final List<String> adjacentSubnets = [];
+      final Set<String> exactHostCandidates = {};
+      for (final ip in localIps) {
+        final octets = ip.split('.');
+        if (octets.length != 4) continue;
+        final o0 = int.tryParse(octets[0]);
+        final o1 = int.tryParse(octets[1]);
+        final o2 = int.tryParse(octets[2]);
+        final o3 = int.tryParse(octets[3]);
+        if (o0 == null || o1 == null || o2 == null || o3 == null) continue;
+        final isPrivate = o0 == 10 || (o0 == 172 && o1 >= 16 && o1 <= 31) || (o0 == 192 && o1 == 168);
+        if (!isPrivate) continue;
+
+        for (final delta in const [-1, 1, -2, 2, -3, 3, -4, 4]) {
+          final n2 = o2 + delta;
+          if (n2 < 0 || n2 > 255) continue;
+          final adjSubnet = '$o0.$o1.$n2.';
+          if (subnetToLocalIp.containsKey(adjSubnet)) continue;
+          exactHostCandidates.add('$adjSubnet$o3');
+          if (delta.abs() <= 2 && !adjacentSubnets.contains(adjSubnet)) {
+            adjacentSubnets.add(adjSubnet);
+          }
+        }
+      }
+
+      // First probe matching last-octet hosts across adjacent /24s (instant for e.g. .18.115 <-> .17.115)
+      if (exactHostCandidates.isNotEmpty) {
+        final probePorts = targetPort != 4444 ? [targetPort, 4444] : [4444];
+        final List<Future> exactBatch = [];
+        for (final candidateIp in exactHostCandidates) {
+          final localIpForTarget = pickLocalIpForTarget(candidateIp);
+          for (final p in probePorts) {
+            exactBatch.add(
+              Socket.connect(candidateIp, p, timeout: const Duration(milliseconds: 350)).then((socket) async {
+                socket.destroy();
+                if (_currentScreen != AppScreen.joinSetup) return;
+                if (localIpForTarget.isNotEmpty) _myIp = localIpForTarget;
+                final payload = await encryptText(plaintext: "SYNQ_OTP|$localIpForTarget|$otp|$_myDeviceName|$candidateIp|$_myPlatform");
+                await sendPing(ip: candidateIp, port: p, payload: payload);
+              }).catchError((_) {}),
+            );
+          }
+        }
+        await Future.wait(exactBatch);
+        int quickWait = 0;
+        while (_currentScreen == AppScreen.joinSetup && _joinRejectReason == null && quickWait < 12) {
+          await Future.delayed(const Duration(milliseconds: 100));
+          quickWait++;
+        }
+      }
+
+      // If still not connected, scan the nearest adjacent /24 subnets (c±1, c±2)
+      for (final adjSubnet in adjacentSubnets) {
+        if (!mounted || _currentScreen != AppScreen.joinSetup || _joinRejectReason != null) break;
+        final localIpForAdj = pickLocalIpForTarget('${adjSubnet}1');
+        for (int i = 1; i <= 254; i += 64) {
+          if (!mounted || _currentScreen != AppScreen.joinSetup || _joinRejectReason != null) break;
+          final List<Future> batch = [];
+          for (int j = i; j < i + 64 && j <= 254; j++) {
+            final targetIp = '$adjSubnet$j';
+            if (exactHostCandidates.contains(targetIp)) continue;
+            batch.add(
+              Socket.connect(targetIp, 4444, timeout: const Duration(milliseconds: 250)).then((socket) async {
+                socket.destroy();
+                if (_currentScreen != AppScreen.joinSetup) return;
+                if (localIpForAdj.isNotEmpty) _myIp = localIpForAdj;
+                final payload = await encryptText(plaintext: "SYNQ_OTP|$localIpForAdj|$otp|$_myDeviceName|$targetIp|$_myPlatform");
+                await sendPing(ip: targetIp, port: 4444, payload: payload);
+              }).catchError((_) {}),
+            );
+          }
+          await Future.wait(batch);
+          await Future.delayed(const Duration(milliseconds: 10));
+        }
+      }
+    }
+
     int waitLoops = 0;
     while (_currentScreen == AppScreen.joinSetup && _joinRejectReason == null && waitLoops < 24) {
       await Future.delayed(const Duration(milliseconds: 100));
@@ -3011,7 +3332,39 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text("${msg.senderName} • ${msg.timestamp.hour.toString().padLeft(2, '0')}:${msg.timestamp.minute.toString().padLeft(2, '0')}", style: TextStyle(fontSize: 11, color: _text2, fontWeight: FontWeight.w800)),
+                  GestureDetector(
+                    onTap: () {
+                      setState(() {
+                        if (_selectedSenderFilter == msg.senderName) {
+                          _selectedSenderFilter = null;
+                        } else {
+                          _selectedSenderFilter = msg.senderName;
+                        }
+                      });
+                    },
+                    child: MouseRegion(
+                      cursor: SystemMouseCursors.click,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            msg.senderName,
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: _selectedSenderFilter == msg.senderName ? _myColor : _text2,
+                              fontWeight: FontWeight.w800,
+                              decoration: _selectedSenderFilter == msg.senderName ? TextDecoration.underline : TextDecoration.none,
+                              decorationColor: _myColor,
+                            ),
+                          ),
+                          Text(
+                            " • ${msg.timestamp.hour.toString().padLeft(2, '0')}:${msg.timestamp.minute.toString().padLeft(2, '0')}",
+                            style: TextStyle(fontSize: 11, color: _text2, fontWeight: FontWeight.w800),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                   if (msg.isPrivate) ...[
                     const SizedBox(width: 8),
                     Icon(Icons.lock_rounded, size: 12, color: _myColor),
@@ -3873,7 +4226,187 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
                               ),
                             ),
                           ),
-                          const SizedBox(height: 28),
+                          const SizedBox(height: 18),
+                          Row(
+                            children: [
+                              // Max People Liquid-Glass Scroll Wheel (2..10)
+                              Expanded(
+                                child: liquidGlassMorphism(
+                                  radius: 22,
+                                  opacity: 0.11,
+                                  glowColor: userColors[0],
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Row(
+                                          mainAxisAlignment: MainAxisAlignment.center,
+                                          children: [
+                                            Icon(Icons.group_rounded, color: userColors[0], size: 14),
+                                            const SizedBox(width: 5),
+                                            Text("MAX PEOPLE", style: TextStyle(color: _text2, fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 0.9)),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 6),
+                                        SizedBox(
+                                          height: 112,
+                                          child: Stack(
+                                            alignment: Alignment.center,
+                                            children: [
+                                              // Frosted center selection lens
+                                              IgnorePointer(
+                                                child: Container(
+                                                  height: 36,
+                                                  margin: const EdgeInsets.symmetric(horizontal: 6),
+                                                  decoration: BoxDecoration(
+                                                    borderRadius: BorderRadius.circular(100),
+                                                    gradient: LinearGradient(
+                                                      colors: [
+                                                        userColors[0].withValues(alpha: 0.24),
+                                                        const Color(0xFF00C8FF).withValues(alpha: 0.16),
+                                                      ],
+                                                    ),
+                                                    border: Border.all(color: userColors[0].withValues(alpha: 0.5)),
+                                                    boxShadow: [
+                                                      BoxShadow(color: userColors[0].withValues(alpha: 0.18), blurRadius: 12),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ),
+                                              ListWheelScrollView.useDelegate(
+                                                controller: _peopleWheelCtrl,
+                                                itemExtent: 36,
+                                                perspective: 0.004,
+                                                diameterRatio: 1.4,
+                                                physics: const FixedExtentScrollPhysics(),
+                                                onSelectedItemChanged: (idx) {
+                                                  HapticFeedback.selectionClick();
+                                                  setState(() => _maxParticipants = idx + 2);
+                                                },
+                                                childDelegate: ListWheelChildBuilderDelegate(
+                                                  childCount: 9, // 2..10
+                                                  builder: (context, idx) {
+                                                    final value = idx + 2;
+                                                    final selected = _maxParticipants == value;
+                                                    return Center(
+                                                      child: AnimatedScale(
+                                                        scale: selected ? 1.12 : 0.86,
+                                                        duration: const Duration(milliseconds: 180),
+                                                        curve: Curves.easeOutCubic,
+                                                        child: AnimatedDefaultTextStyle(
+                                                          duration: const Duration(milliseconds: 180),
+                                                          style: TextStyle(
+                                                            color: selected ? _text1 : _text2.withValues(alpha: 0.45),
+                                                            fontSize: selected ? 20 : 15,
+                                                            fontWeight: selected ? FontWeight.w900 : FontWeight.w600,
+                                                          ),
+                                                          child: Text('$value'),
+                                                        ),
+                                                      ),
+                                                    );
+                                                  },
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              // Session Time Limit Liquid-Glass Scroll Wheel
+                              Expanded(
+                                child: liquidGlassMorphism(
+                                  radius: 22,
+                                  opacity: 0.11,
+                                  glowColor: const Color(0xFF00C8FF),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Row(
+                                          mainAxisAlignment: MainAxisAlignment.center,
+                                          children: [
+                                            const Icon(Icons.timer_outlined, color: Color(0xFF00C8FF), size: 14),
+                                            const SizedBox(width: 5),
+                                            Text("TIME LIMIT", style: TextStyle(color: _text2, fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 0.9)),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 6),
+                                        SizedBox(
+                                          height: 112,
+                                          child: Stack(
+                                            alignment: Alignment.center,
+                                            children: [
+                                              // Frosted center selection lens
+                                              IgnorePointer(
+                                                child: Container(
+                                                  height: 36,
+                                                  margin: const EdgeInsets.symmetric(horizontal: 6),
+                                                  decoration: BoxDecoration(
+                                                    borderRadius: BorderRadius.circular(100),
+                                                    gradient: LinearGradient(
+                                                      colors: [
+                                                        const Color(0xFF00C8FF).withValues(alpha: 0.24),
+                                                        userColors[0].withValues(alpha: 0.16),
+                                                      ],
+                                                    ),
+                                                    border: Border.all(color: const Color(0xFF00C8FF).withValues(alpha: 0.5)),
+                                                    boxShadow: [
+                                                      BoxShadow(color: const Color(0xFF00C8FF).withValues(alpha: 0.18), blurRadius: 12),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ),
+                                              ListWheelScrollView.useDelegate(
+                                                controller: _timeWheelCtrl,
+                                                itemExtent: 36,
+                                                perspective: 0.004,
+                                                diameterRatio: 1.4,
+                                                physics: const FixedExtentScrollPhysics(),
+                                                onSelectedItemChanged: (idx) {
+                                                  HapticFeedback.selectionClick();
+                                                  setState(() => _selectedSessionMinutes = _sessionTimeOptions[idx]);
+                                                },
+                                                childDelegate: ListWheelChildBuilderDelegate(
+                                                  childCount: _sessionTimeOptions.length,
+                                                  builder: (context, idx) {
+                                                    final mins = _sessionTimeOptions[idx];
+                                                    final selected = _selectedSessionMinutes == mins;
+                                                    return Center(
+                                                      child: AnimatedScale(
+                                                        scale: selected ? 1.12 : 0.86,
+                                                        duration: const Duration(milliseconds: 180),
+                                                        curve: Curves.easeOutCubic,
+                                                        child: AnimatedDefaultTextStyle(
+                                                          duration: const Duration(milliseconds: 180),
+                                                          style: TextStyle(
+                                                            color: selected ? _text1 : _text2.withValues(alpha: 0.45),
+                                                            fontSize: selected ? 18 : 14,
+                                                            fontWeight: selected ? FontWeight.w900 : FontWeight.w600,
+                                                          ),
+                                                          child: Text(_formatSessionMinutes(mins)),
+                                                        ),
+                                                      ),
+                                                    );
+                                                  },
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 22),
                           BouncyCard(
                             onTap: _submitHostAction,
                             child: Container(
@@ -4004,7 +4537,11 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
   }
 
   Widget _buildChatScreen() {
-    List<SynqMsg> filtered = _currentFilter == null ? _messages : _messages.where((m) => m.type == _currentFilter).toList();
+    List<SynqMsg> filtered = _messages.where((m) {
+      final matchesType = _currentFilter == null || m.type == _currentFilter;
+      final matchesSender = _selectedSenderFilter == null || m.senderName == _selectedSenderFilter;
+      return matchesType && matchesSender;
+    }).toList();
 
     return DropTarget(
       key: const ValueKey('chat_screen'),
@@ -4092,6 +4629,57 @@ class _SynqCoreState extends State<SynqCore> with WidgetsBindingObserver, Window
                   padding: const EdgeInsets.only(top: 100, bottom: 180),
                   itemCount: filtered.length,
                   itemBuilder: (c, i) => _buildChatBubble(filtered[filtered.length - 1 - i]),
+                ),
+              ),
+
+            if (_selectedSenderFilter != null)
+              Positioned(
+                top: _isTransferring ? 156 : 86,
+                left: 20,
+                right: 20,
+                child: Center(
+                  child: liquidGlassMorphism(
+                    radius: 100,
+                    opacity: 0.16,
+                    glowColor: _myColor,
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 16, right: 8, top: 6, bottom: 6),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.filter_alt_rounded, color: _myColor, size: 16),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              "$_selectedSenderFilter (${filtered.length})",
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: _text1, fontSize: 12, fontWeight: FontWeight.w800),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          BouncyCard(
+                            onTap: () => setState(() => _selectedSenderFilter = null),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: _myColor.withValues(alpha: 0.22),
+                                borderRadius: BorderRadius.circular(100),
+                                border: Border.all(color: _myColor.withValues(alpha: 0.45)),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.close_rounded, color: _text1, size: 14),
+                                  const SizedBox(width: 3),
+                                  Text("Close", style: TextStyle(color: _text1, fontSize: 11, fontWeight: FontWeight.w800)),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
               ),
 
@@ -4540,12 +5128,40 @@ class _QrScannerScreen extends StatefulWidget {
   State<_QrScannerScreen> createState() => _QrScannerScreenState();
 }
 
-class _QrScannerScreenState extends State<_QrScannerScreen> {
-  MobileScannerController controller = MobileScannerController();
+class _QrScannerScreenState extends State<_QrScannerScreen> with WidgetsBindingObserver {
+  final MobileScannerController controller = MobileScannerController(
+    facing: CameraFacing.back,
+    detectionSpeed: DetectionSpeed.noDuplicates,
+    formats: const [BarcodeFormat.qrCode],
+  );
   bool _scanned = false;
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    switch (state) {
+      case AppLifecycleState.resumed:
+        if (!_scanned) {
+          controller.start();
+        }
+        break;
+      case AppLifecycleState.inactive:
+      case AppLifecycleState.paused:
+      case AppLifecycleState.detached:
+      case AppLifecycleState.hidden:
+        controller.stop();
+        break;
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     controller.dispose();
     super.dispose();
   }
@@ -4569,6 +5185,46 @@ class _QrScannerScreenState extends State<_QrScannerScreen> {
         children: [
           MobileScanner(
             controller: controller,
+            errorBuilder: (context, error, child) {
+              return Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.videocam_off, color: Colors.white70, size: 48),
+                      const SizedBox(height: 12),
+                      Text(
+                        "Camera unavailable (${error.errorCode.name})",
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        error.errorDetails?.message ?? "Check camera permission or close other camera apps.",
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: Colors.white70, fontSize: 13),
+                      ),
+                      const SizedBox(height: 16),
+                      Wrap(
+                        spacing: 12,
+                        children: [
+                          ElevatedButton(
+                            onPressed: () => controller.start(),
+                            child: const Text("Retry"),
+                          ),
+                          OutlinedButton(
+                            onPressed: () => openAppSettings(),
+                            style: OutlinedButton.styleFrom(foregroundColor: Colors.white),
+                            child: const Text("Open Settings"),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
             onDetect: (capture) {
               if (_scanned) return;
               final List<Barcode> barcodes = capture.barcodes;
